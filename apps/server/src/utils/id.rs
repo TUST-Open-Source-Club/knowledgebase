@@ -3,6 +3,10 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// 2024-01-01 00:00:00 的毫秒时间戳
+//
+// id 里的时间只有 41 位，表示毫秒时大约能覆盖 69.7 年。
+// 若直接存 Unix 毫秒,从 1970 起算，大约在 2039 年 9 月溢出。
+// 这里改存「当前毫秒 - 2024时间戳」，同样的 41 位用到大约 2093 年 9 月。
 const EPOCH: u64 = 1_704_067_200_000;
 
 const WORKER_ID_BITS: u64 = 10;
