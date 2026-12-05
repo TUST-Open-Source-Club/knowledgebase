@@ -5,7 +5,7 @@
 //! 确保改密码 / 禁用账号后旧令牌立即失效。
 
 use axum::extract::FromRequestParts;
-use axum::http::header::AUTHORIZATION;
+use axum::http::header::{AUTHORIZATION, COOKIE};
 use axum::http::request::Parts;
 use chrono::Utc;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
@@ -86,15 +86,46 @@ impl FromRequestParts<AppState> for OptionalCurrentUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        if bearer_token(parts).is_none() {
+        // 媒体读取允许从 Cookie 取访问令牌，便于 <img> / <a> 等浏览器原生请求；
+        // 状态变更接口仍只接受 Authorization: Bearer，避免 CSRF。
+        let token = bearer_token(parts).or_else(|| cookie_token(parts));
+        let Some(token) = token else {
             return Ok(Self(None));
-        }
-        match CurrentUser::from_request_parts(parts, state).await {
+        };
+        match authenticate(state, token).await {
             Ok(user) => Ok(Self(Some(user))),
-            Err(AppError::Unauthorized(_)) => Ok(Self(None)),
+            Err(AppError::Unauthorized(_) | AppError::AccountDisabled) => Ok(Self(None)),
             Err(error) => Err(error),
         }
     }
+}
+
+/// 校验令牌并读取用户，统一检查 token_version 与禁用状态。
+async fn authenticate(state: &AppState, token: &str) -> AppResult<CurrentUser> {
+    let claims = decode_access_token(&state.config, token)?;
+    let user_id = claims
+        .sub
+        .parse::<i64>()
+        .map_err(|_| AppError::Unauthorized("登录状态无效，请重新登录".to_owned()))?;
+
+    let user = user::Entity::find_by_id(user_id)
+        .one(state.db())
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("登录状态无效，请重新登录".to_owned()))?;
+
+    if user.is_disabled {
+        return Err(AppError::AccountDisabled);
+    }
+    if user.token_version != claims.tv {
+        return Err(AppError::Unauthorized(
+            "登录状态已失效，请重新登录".to_owned(),
+        ));
+    }
+
+    Ok(CurrentUser {
+        id: user_id,
+        token_version: claims.tv,
+    })
 }
 
 /// 从 `Authorization: Bearer <token>` 中取出令牌。
@@ -104,6 +135,17 @@ pub fn bearer_token(parts: &Parts) -> Option<&str> {
         .strip_prefix("Bearer ")
         .map(str::trim)
         .filter(|token| !token.is_empty())
+}
+
+/// 从 Cookie 中读取媒体只读访问令牌。
+fn cookie_token(parts: &Parts) -> Option<&str> {
+    let cookies = parts.headers.get(COOKIE)?.to_str().ok()?;
+    cookies.split(';').find_map(|pair| {
+        let (name, value) = pair.trim().split_once('=')?;
+        (name == "kb_access_token")
+            .then_some(value)
+            .filter(|value| !value.is_empty())
+    })
 }
 
 /// 签发访问令牌。

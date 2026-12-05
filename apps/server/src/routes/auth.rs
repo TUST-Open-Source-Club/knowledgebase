@@ -1,5 +1,7 @@
 //! `/api/v1/auth` 路由。
 
+use std::time::Duration;
+
 use axum::{
     Json, Router,
     extract::State,
@@ -37,6 +39,11 @@ async fn register(
     headers: HeaderMap,
     Json(input): Json<RegisterInput>,
 ) -> AppResult<(StatusCode, Json<AuthResponse>)> {
+    state.rate_limiter().check(
+        &format!("register:{}", input.email.trim().to_lowercase()),
+        5,
+        Duration::from_secs(60),
+    )?;
     let response = service::auth::register(&state, input, user_agent(&headers)).await?;
     Ok((StatusCode::CREATED, Json(response)))
 }
@@ -46,6 +53,11 @@ async fn login(
     headers: HeaderMap,
     Json(input): Json<LoginInput>,
 ) -> AppResult<Json<AuthResponse>> {
+    state.rate_limiter().check(
+        &format!("login:{}", input.email.trim().to_lowercase()),
+        5,
+        Duration::from_secs(60),
+    )?;
     let response = service::auth::login(&state, input, user_agent(&headers)).await?;
     Ok(Json(response))
 }
@@ -55,6 +67,11 @@ async fn login_2fa(
     headers: HeaderMap,
     Json(input): Json<TwoFactorLoginInput>,
 ) -> AppResult<Json<AuthResponse>> {
+    state.rate_limiter().check(
+        &format!("2fa:{}", input.challenge_id),
+        10,
+        Duration::from_secs(60),
+    )?;
     let response = service::auth::login_2fa(&state, input, user_agent(&headers)).await?;
     Ok(Json(response))
 }
