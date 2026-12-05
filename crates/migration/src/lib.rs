@@ -7,6 +7,8 @@ mod m20261008_000004_create_spaces;
 mod m20261008_000005_create_space_members;
 mod m20261008_000006_create_documents;
 mod m20261008_000007_create_document_versions;
+mod m20261206_000008_create_comments;
+mod m20261206_000009_create_media;
 
 pub struct Migrator;
 
@@ -21,6 +23,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261008_000005_create_space_members::Migration),
             Box::new(m20261008_000006_create_documents::Migration),
             Box::new(m20261008_000007_create_document_versions::Migration),
+            Box::new(m20261206_000008_create_comments::Migration),
+            Box::new(m20261206_000009_create_media::Migration),
         ]
     }
 }
