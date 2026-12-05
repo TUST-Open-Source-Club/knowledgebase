@@ -123,6 +123,7 @@ cp .env.example .env
 | `APP_TOTP_KEY` | 开发占位值 | TOTP 密钥加密口令；生产必须替换 |
 | `APP_MEDIA_DIR` | `data/media` | 媒体文件存储目录 |
 | `APP_MAX_UPLOAD_BYTES` | `20971520` | 单文件上传上限（字节，默认 20MB） |
+| `NUXT_PUBLIC_API_BASE` | `http://127.0.0.1:8080/api/v1` | 前端调用的后端 API 地址（Nuxt runtimeConfig） |
 
 > `DATABASE_URL` 缺失或为空时服务会直接启动失败，并打印「缺少必填环境变量 `DATABASE_URL`」。
 
@@ -303,7 +304,7 @@ cargo test -p knowledgebase-server     # 只测 server
 cargo test -p knowledgebase-migration  # 只测迁移相关
 ```
 
-现有测试分两类：模块内的 `#[cfg(test)] mod tests`（配置解析、数据库 URL 判定、错误模型等），以及 `apps/server/tests/` 下的集成冒烟测试（`health.rs` 覆盖路由装配、`/healthz`、`/readyz`、JSON 404、`x-request-id` 回传）。
+现有测试分两类：模块内的 `#[cfg(test)] mod tests`（配置解析、数据库 URL 判定、错误模型、密码 / TOTP 加密等），以及 `apps/server/tests/` 下的集成测试：`health.rs` 覆盖路由装配、`/healthz`、`/readyz`、JSON 404 与 `x-request-id`；`api.rs` 覆盖注册登录、2FA、空间成员、文档内容与乐观锁、版本 diff / 回滚、评论、媒体上传与搜索主链路。
 
 - **单元测试**：纯逻辑，不连数据库。例如 `config`、`error`、`db::is_in_memory_sqlite`。
 - **集成测试**：需要数据库时优先使用 SQLite 内存库：

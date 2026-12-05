@@ -11,8 +11,8 @@
 ### 2. 克隆项目
 
 ```bash
-git clone https://github.com/your-username/knowledgebase-ui.git
-cd knowledgebase-ui
+git clone https://github.com/your-username/knowledgebase.git
+cd knowledgebase
 ```
 
 ### 3. 创建分支

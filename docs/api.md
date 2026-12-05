@@ -1,6 +1,6 @@
 # 前后端接口文档
 
-**版本**：v0\.1（设计稿）　**日期**：2026\-09\-16　**项目**：KnowledgeBase / Firmament（类语雀文档协作平台）**状态**：后端尚未实现（Rust 仓库当前为空壳），本文档作为前后端**接口契约**用于对齐，实现过程中如有变更需同步修订本文档。**输入**：[项目总览](https://dcnj5nferhi3.feishu.cn/wiki/VOT5wyPwhixkJykVPnYcSVkJnKc)、前端排期（阶段二提及的 `/documents/:id/content`、`/spaces/*`、`/spaces/:id/members` 等路径）。
+**版本**：v0\.1（设计稿）　**日期**：2026\-09\-16　**项目**：KnowledgeBase / Firmament（类语雀文档协作平台）**状态**：v0.1 契约；P0/P1 接口已由 Rust 后端实现并通过集成测试，P2（WebSocket、公开分享、操作审计、树形目录界面）待排期。实现过程中如有变更需同步修订本文档。**输入**：[项目总览](https://dcnj5nferhi3.feishu.cn/wiki/VOT5wyPwhixkJykVPnYcSVkJnKc)、前端排期（阶段二提及的 `/documents/:id/content`、`/spaces/*`、`/spaces/:id/members` 等路径）。
 
 ## 1\. 概述
 
@@ -120,7 +120,7 @@
 |GET|`/api/v1/spaces`|登录|query `page`、`page_size`|PageResult of `Space`（我加入的）|
 |POST|`/api/v1/spaces`|登录|body `{ name, description? }`|`Space`（创建者为 OWNER）|
 |GET|`/api/v1/spaces/{id}`|空间成员|path `id`|`Space`|
-|PATCH|`/api/v1/spaces/{id}`|OWNER/ADMIN|body `{ name?, description? }`|`Space`|
+|PATCH|`/api/v1/spaces/{id}`|OWNER|body `{ name?, description? }`|`Space`|
 |DELETE|`/api/v1/spaces/{id}`|OWNER|path `id`|`204`（空间内文档一并删除，需前端二次确认）|
 |GET|`/api/v1/spaces/{id}/members`|空间成员|query `page`、`page_size`|PageResult of `SpaceMember`|
 |POST|`/api/v1/spaces/{id}/members`|OWNER/ADMIN|body `{ user_id, role }`|`SpaceMember`|
