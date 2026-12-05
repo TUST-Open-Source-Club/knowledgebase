@@ -61,6 +61,8 @@
         <p class="subtitle">每个空间是一组文档与成员权限的边界。</p>
       </div>
       <div class="account">
+        <NuxtLink class="nav-link" to="/search">搜索</NuxtLink>
+        <NuxtLink class="nav-link" to="/settings">设置</NuxtLink>
         <span v-if="auth.user">{{ auth.user.name }}</span>
         <button class="ghost-button" type="button" @click="logout">退出</button>
       </div>
@@ -151,6 +153,15 @@
     color: #374151;
     font-size: 0.9rem;
     font-weight: 600;
+  }
+
+  .nav-link {
+    color: #6b7280;
+    text-decoration: none;
+  }
+
+  .nav-link:hover {
+    color: #171b25;
   }
 
   .ghost-button {
