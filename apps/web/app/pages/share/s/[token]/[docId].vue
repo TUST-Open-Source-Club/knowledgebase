@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import type { PublicDocument } from '~/types/api';
-  definePageMeta({ layout: 'public' });
+  definePageMeta({ layout: 'public', alias: ['/p/:token/:docId'] });
 
   const route = useRoute();
   const config = useRuntimeConfig();
@@ -58,7 +58,7 @@
     <p class="share-flag">只读分享 · {{ site.site_name }}</p>
     <p v-if="error" class="alert">分享链接不存在或已撤销。</p>
     <template v-else-if="data">
-      <NuxtLink class="back" :to="`/share/s/${token}`">← 返回空间</NuxtLink>
+      <NuxtLink class="back" :to="`/p/${token}`">← 返回空间</NuxtLink>
       <h1>{{ data.document.title }}</h1>
       <p class="meta">
         最后更新 {{ new Date(data.content.updated_at).toLocaleString() }} · v{{

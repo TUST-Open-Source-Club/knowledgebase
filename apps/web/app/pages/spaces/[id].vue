@@ -1,10 +1,13 @@
 <script setup lang="ts">
   import { ApiError } from '@infrastructure/http/client';
   import { documentApi, spaceApi, usersApi } from '@infrastructure/http/api';
+  import { fileTitle, fileToMarkdown } from '~/utils/importDocument';
+  import JSZip from 'jszip';
   import type { AuditLog, DocumentMeta, Space, SpaceMember, UserBrief } from '~/types/api';
   definePageMeta({ layout: 'app' });
 
   const route = useRoute();
+  const { refresh: refreshSpaces } = useSpaceList();
   const spaceId = computed(() => String(route.params.id));
   const space = ref<Space | null>(null);
   useHead(() => ({ title: space.value?.name || '空间' }));
@@ -27,8 +30,13 @@
   const permissionPanel = ref<HTMLDetailsElement | null>(null);
   const membersPanel = ref<HTMLElement | null>(null);
   const shareBusy = ref(false);
+  const publicSlug = ref('');
+  const publicSaving = ref(false);
+  const publicNote = ref('');
   const exporting = ref(false);
   const draggedId = ref<string | null>(null);
+  const importing = ref(false);
+  const importInput = ref<HTMLInputElement | null>(null);
 
   interface TreeItem {
     doc: DocumentMeta;
@@ -74,6 +82,7 @@
       ]);
       space.value = spaceResult;
       nameDraft.value = spaceResult.name;
+      publicSlug.value = spaceResult.public_slug ?? '';
       documents.value = docResult.items;
       members.value = memberResult.items;
       trash.value = trashResult.items;
@@ -88,6 +97,34 @@
       error.value = cause instanceof ApiError ? cause.message : '加载空间失败';
     } finally {
       loading.value = false;
+    }
+  }
+
+  function triggerImport() {
+    importInput.value?.click();
+  }
+
+  async function importFile(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      error.value = '文件不能超过 20MB';
+      return;
+    }
+    importing.value = true;
+    error.value = '';
+    try {
+      const markdown = await fileToMarkdown(file);
+      const doc = await spaceApi.createDocument(spaceId.value, { title: fileTitle(file) });
+      await documentApi.putContent(doc.id, markdown, true);
+      await load();
+      await navigateTo(`/documents/${doc.id}`);
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '导入失败';
+    } finally {
+      importing.value = false;
     }
   }
 
@@ -111,6 +148,7 @@
     if (!space.value || !nameDraft.value.trim() || nameDraft.value === space.value.name) return;
     try {
       space.value = await spaceApi.update(spaceId.value, { name: nameDraft.value.trim() });
+      await refreshSpaces();
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '重命名失败';
     }
@@ -124,6 +162,7 @@
       return;
     try {
       await spaceApi.remove(spaceId.value);
+      await refreshSpaces();
       await navigateTo('/spaces');
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '删除空间失败';
@@ -227,20 +266,25 @@
     exporting.value = true;
     try {
       const result = await spaceApi.documents(spaceId.value, 1, 200);
-      const sections = await Promise.all(
-        result.items.map(async (doc) => {
-          const detail = await documentApi.content(doc.id);
-          return `# ${doc.title}\n\n${detail.content}`;
-        })
+      const zip = new JSZip();
+      zip.file(
+        'README.md',
+        `# ${space.value.name}\n\n${space.value.description}\n\n共 ${result.items.length} 篇文档。\n`
       );
-      const blob = new Blob(
-        [`# ${space.value.name}\n\n${space.value.description}\n\n${sections.join('\n\n---\n\n')}`],
-        { type: 'text/markdown;charset=utf-8' }
-      );
+      const used = new Set<string>();
+      for (const doc of result.items) {
+        const detail = await documentApi.content(doc.id);
+        const base = doc.title.replace(/[\\/:*?"<>|]/g, '_').trim() || '未命名文档';
+        let filename = `${base}.md`;
+        if (used.has(filename)) filename = `${base}-${doc.id}.md`;
+        used.add(filename);
+        zip.file(`docs/${filename}`, detail.content);
+      }
+      const blob = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${space.value.name.replace(/[\\/:*?"<>|]/g, '_')}.md`;
+      link.download = `${space.value.name.replace(/[\\/:*?"<>|]/g, '_')}.zip`;
       link.click();
       URL.revokeObjectURL(url);
     } catch (cause) {
@@ -256,7 +300,7 @@
 
   const spaceMenuItems = computed(() => [
     ...(isOwner.value ? [{ label: '重命名知识库', icon: '✎', run: renameSpace }] : []),
-    { label: '导出为 Markdown', icon: '⇩', run: exportSpace },
+    { label: '导出为 ZIP', icon: '⇩', run: exportSpace },
     { label: '分享知识库', icon: '↗', run: shareSpace },
     ...(isOwner.value ? [{ label: '删除知识库', icon: '×', danger: true, run: deleteSpace }] : []),
   ]);
@@ -271,6 +315,60 @@
       error.value = cause instanceof ApiError ? cause.message : '创建分享链接失败';
     } finally {
       shareBusy.value = false;
+    }
+  }
+
+  const publicUrl = computed(() =>
+    space.value?.public_slug ? `${window.location.origin}/p/${space.value.public_slug}` : ''
+  );
+
+  async function savePublic() {
+    publicSaving.value = true;
+    publicNote.value = '';
+    try {
+      const result = await spaceApi.setPublic(spaceId.value, {
+        public: true,
+        slug: publicSlug.value.trim() || undefined,
+      });
+      if (space.value) {
+        space.value.is_public = result.is_public;
+        space.value.public_slug = result.slug;
+      }
+      publicSlug.value = result.slug ?? '';
+      publicNote.value = '已开启公开访问，任何人不登录即可通过链接阅读。';
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '设置公开访问失败';
+    } finally {
+      publicSaving.value = false;
+    }
+  }
+
+  async function disablePublic() {
+    if (!window.confirm('关闭后公开链接会立即失效，确定关闭？')) return;
+    publicSaving.value = true;
+    publicNote.value = '';
+    try {
+      const result = await spaceApi.setPublic(spaceId.value, { public: false });
+      if (space.value) {
+        space.value.is_public = result.is_public;
+        space.value.public_slug = null;
+      }
+      publicSlug.value = '';
+      publicNote.value = '已关闭公开访问。';
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '关闭公开访问失败';
+    } finally {
+      publicSaving.value = false;
+    }
+  }
+
+  async function copyPublicUrl() {
+    if (!publicUrl.value) return;
+    try {
+      await navigator.clipboard.writeText(publicUrl.value);
+      publicNote.value = '公开链接已复制。';
+    } catch {
+      publicNote.value = publicUrl.value;
     }
   }
 
@@ -304,6 +402,25 @@
         </div>
       </div>
       <div class="space-actions">
+        <button
+          class="btn btn-secondary import-button"
+          type="button"
+          :disabled="importing"
+          title="支持 Markdown（.md / .markdown）与 Word（.docx）"
+          @click="triggerImport"
+        >
+          <span class="import-icon">⇧</span>
+          {{ importing ? '导入中…' : '导入' }}
+        </button>
+        <input
+          ref="importInput"
+          class="hidden-import"
+          type="file"
+          accept=".md,.markdown,.docx"
+          hidden
+          @change="importFile"
+        />
+        <a class="btn btn-secondary" href="#public">公开访问</a>
         <a class="btn btn-secondary" href="#permissions">权限设置</a>
         <button
           v-if="canManage"
@@ -476,6 +593,54 @@
             </div>
           </form>
         </section>
+
+        <details v-if="space" id="public" class="panel panel-pad disclosure public-panel">
+          <summary>
+            公开知识库 <span>{{ space.is_public ? '已公开' : '未公开' }}</span>
+          </summary>
+          <p class="permission-hint">
+            开启后任何人不登录即可通过公开链接阅读。地址使用可读 slug，不含登录
+            token；关闭后立即失效。
+          </p>
+          <template v-if="isOwner">
+            <p v-if="publicNote" class="public-note">{{ publicNote }}</p>
+            <div v-if="space.is_public && publicUrl" class="public-url-row">
+              <code>{{ publicUrl }}</code>
+              <button type="button" @click="copyPublicUrl">复制链接</button>
+            </div>
+            <div class="public-form">
+              <label class="field">
+                <span>公开地址 slug</span>
+                <input
+                  v-model="publicSlug"
+                  class="input"
+                  maxlength="64"
+                  placeholder="例如 frontend-handbook"
+                />
+              </label>
+              <div class="public-actions">
+                <button
+                  class="btn btn-primary btn-sm"
+                  type="button"
+                  :disabled="publicSaving"
+                  @click="savePublic"
+                >
+                  {{ space.is_public ? '保存公开地址' : '设为公开' }}
+                </button>
+                <button
+                  v-if="space.is_public"
+                  class="btn btn-ghost btn-sm"
+                  type="button"
+                  :disabled="publicSaving"
+                  @click="disablePublic"
+                >
+                  关闭公开
+                </button>
+              </div>
+            </div>
+          </template>
+          <p v-else class="permission-hint">只有空间拥有者可以设置公开访问。</p>
+        </details>
 
         <details
           id="permissions"

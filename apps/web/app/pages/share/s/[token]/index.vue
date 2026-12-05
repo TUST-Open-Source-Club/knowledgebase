@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import type { PublicSpace } from '~/types/api';
-  definePageMeta({ layout: 'public' });
+  definePageMeta({ layout: 'public', alias: ['/p/:token'] });
 
   const route = useRoute();
   const config = useRuntimeConfig();
@@ -59,7 +59,7 @@
       </header>
       <ul class="docs">
         <li v-for="document in data.documents" :key="document.id">
-          <NuxtLink :to="`/share/s/${token}/${document.id}`">
+          <NuxtLink :to="`/p/${token}/${document.id}`">
             <span class="doc-icon">▤</span>
             <span class="doc-text">
               <strong>{{ document.title }}</strong>

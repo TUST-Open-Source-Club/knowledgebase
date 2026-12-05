@@ -40,6 +40,8 @@ export interface Space {
   owner_id: string;
   my_role: SpaceRole;
   doc_count: number;
+  is_public: boolean;
+  public_slug: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -141,8 +143,15 @@ export interface PublicSpace {
   documents: DocumentMeta[];
 }
 
+export interface SpacePublic {
+  is_public: boolean;
+  slug: string | null;
+  url: string | null;
+}
+
 export interface PublicSpaceSummary {
   token: string;
+  slug: string;
   space_id: string;
   name: string;
   description: string;

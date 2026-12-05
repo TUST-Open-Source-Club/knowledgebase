@@ -1,26 +1,16 @@
 <script setup lang="ts">
   import { ApiError } from '@infrastructure/http/client';
   import { spaceApi } from '@infrastructure/http/api';
-  import type { Space } from '~/types/api';
   definePageMeta({ layout: 'app' });
 
   useHead({ title: '知识空间' });
-  const spaces = ref<Space[]>([]);
-  const loading = ref(true);
+  const { spaces, loading, refresh } = useSpaceList();
   const error = ref('');
   const creating = ref(false);
   const form = reactive({ name: '', description: '' });
 
   async function load() {
-    loading.value = true;
-    error.value = '';
-    try {
-      spaces.value = (await spaceApi.list()).items;
-    } catch (cause) {
-      error.value = cause instanceof ApiError ? cause.message : '加载空间失败';
-    } finally {
-      loading.value = false;
-    }
+    await refresh();
   }
 
   async function createSpace() {
@@ -34,6 +24,7 @@
       });
       form.name = '';
       form.description = '';
+      await refresh();
       await navigateTo(`/spaces/${space.id}`);
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '创建空间失败';

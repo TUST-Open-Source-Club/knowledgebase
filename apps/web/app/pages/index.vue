@@ -89,7 +89,7 @@
           v-for="space in publicSpaces.items"
           :key="space.space_id"
           class="public-card"
-          :to="`/share/s/${space.token}`"
+          :to="`/p/${space.slug || space.token}`"
         >
           <div class="public-card-top">
             <span class="public-mark">{{ space.name.slice(0, 1) }}</span>

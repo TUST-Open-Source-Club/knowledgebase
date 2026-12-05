@@ -4,13 +4,13 @@ export default defineEventHandler(async (event) => {
   const origin = getRequestURL(event).origin;
   const base = config.public.apiBase.replace(/\/$/, '');
   const spaces = await $fetch<{
-    items: { token: string; space_id: string; updated_at: string }[];
+    items: { token: string; slug?: string; space_id: string; updated_at: string }[];
   }>(`${base}/public/spaces?page=1&page_size=100`);
 
   const urls: string[] = [];
   for (const space of spaces.items) {
     urls.push(
-      `<url><loc>${origin}/share/s/${space.token}</loc><lastmod>${space.updated_at}</lastmod></url>`
+      `<url><loc>${origin}/p/${space.slug || space.token}</loc><lastmod>${space.updated_at}</lastmod></url>`
     );
     try {
       const detail = await $fetch<{
@@ -18,7 +18,7 @@ export default defineEventHandler(async (event) => {
       }>(`${base}/public/spaces/${space.token}`);
       for (const document of detail.documents) {
         urls.push(
-          `<url><loc>${origin}/share/s/${space.token}/${document.id}</loc><lastmod>${document.updated_at}</lastmod></url>`
+          `<url><loc>${origin}/p/${space.slug || space.token}/${document.id}</loc><lastmod>${document.updated_at}</lastmod></url>`
         );
       }
     } catch {

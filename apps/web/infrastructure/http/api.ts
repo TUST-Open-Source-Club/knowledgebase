@@ -61,6 +61,11 @@ export const spaceApi = {
   update: (id: string, input: { name?: string; description?: string }) =>
     apiFetch<Space>(`/spaces/${id}`, { method: 'PATCH', body: input }),
   share: (id: string) => apiFetch<ShareLink>(`/spaces/${id}/share`, { method: 'POST' }),
+  setPublic: (id: string, input: { public: boolean; slug?: string }) =>
+    apiFetch<import('~/types/api').SpacePublic>(`/spaces/${id}/public`, {
+      method: 'PUT',
+      body: input,
+    }),
   unshare: (id: string) => apiFetch<undefined>(`/spaces/${id}/share`, { method: 'DELETE' }),
   remove: (id: string) => apiFetch<undefined>(`/spaces/${id}`, { method: 'DELETE' }),
   members: (id: string, page = 1, pageSize = 50) =>

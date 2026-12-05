@@ -6,8 +6,7 @@
   const site = await useSiteSettings();
   const auth = useAuthStore();
   const route = useRoute();
-  const spaces = ref<Space[]>([]);
-  const loading = ref(true);
+  const { spaces, loading, refresh: refreshSpaces } = useSpaceList();
   const menuOpen = ref(false);
   const sidebarDocs = useState<DocumentMeta[]>('sidebar-docs', () => []);
   const sidebarSpaceId = useState<string>('sidebar-space-id', () => '');
@@ -62,12 +61,7 @@
   useHead(() => ({ link: [{ rel: 'icon', href: site.value.logo_url || '/icon/favicon.svg' }] }));
 
   async function loadSpaces() {
-    if (!auth.isAuthenticated) return;
-    try {
-      spaces.value = (await spaceApi.list(1, 50)).items;
-    } catch {
-      spaces.value = [];
-    }
+    await refreshSpaces();
   }
 
   async function refreshSidebarDocs() {
@@ -216,6 +210,7 @@
     () => route.path,
     () => {
       menuOpen.value = false;
+      void loadSpaces();
     }
   );
 
