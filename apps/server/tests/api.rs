@@ -731,3 +731,260 @@ async fn expired_trash_is_cleaned_up() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn tree_share_and_audit_flow() {
+    let app = build_router(test_state().await);
+    let (owner_token, _) = register(&app, "p2@example.com").await;
+    let (_, space) = send(
+        &app,
+        Method::POST,
+        "/api/v1/spaces",
+        Some(&owner_token),
+        Some(json!({ "name": "P2 空间" })),
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+
+    let create = |title: &str, parent: Option<&str>| json!({ "title": title, "parent_id": parent });
+    let (_, root) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&owner_token),
+        Some(create("根文档", None)),
+    )
+    .await;
+    let root_id = root["id"].as_str().unwrap().to_owned();
+    let (_, child) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&owner_token),
+        Some(create("子文档", Some(&root_id))),
+    )
+    .await;
+    let child_id = child["id"].as_str().unwrap().to_owned();
+    assert_eq!(child["parent_id"], root_id);
+    assert_eq!(child["sort_order"], 1);
+
+    // 环检测：把根文档移到自己的子文档下应失败。
+    let (status, body) = send(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/documents/{root_id}"),
+        Some(&owner_token),
+        Some(json!({ "parent_id": child_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // 排序：根文档 sort_order 改为 5。
+    let (status, patched) = send(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/documents/{root_id}"),
+        Some(&owner_token),
+        Some(json!({ "sort_order": 5 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["sort_order"], 5);
+
+    // 文档分享与公开读取。
+    let (status, share) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/documents/{root_id}/share"),
+        Some(&owner_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{share}");
+    let token = share["token"].as_str().unwrap().to_owned();
+    let (status, public_doc) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/public/documents/{token}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{public_doc}");
+    assert_eq!(public_doc["document"]["title"], "根文档");
+
+    // 空间分享与空间内公开文档。
+    let (status, space_share) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/share"),
+        Some(&owner_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{space_share}");
+    let space_token = space_share["token"].as_str().unwrap().to_owned();
+    let (status, public_space) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/public/spaces/{space_token}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{public_space}");
+    assert_eq!(public_space["documents"].as_array().unwrap().len(), 2);
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/public/spaces/{space_token}/documents/{child_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 审计：删除、回滚、成员变更。
+    let (_, version) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/documents/{root_id}/content"),
+        Some(&owner_token),
+        Some(json!({ "content": "hello" })),
+    )
+    .await;
+    assert_eq!(version["revision"], 1);
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/documents/{root_id}/versions/1/rollback"),
+        Some(&owner_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/documents/{child_id}"),
+        Some(&owner_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, audit) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/spaces/{space_id}/audit"),
+        Some(&owner_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{audit}");
+    let actions: Vec<String> = audit["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["action"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(actions.contains(&"version.rollback".to_owned()));
+    assert!(actions.contains(&"document.delete".to_owned()));
+    assert!(actions.contains(&"share.create".to_owned()));
+
+    // 非管理员不能看审计。
+    let (bob_token, bob_id) = register(&app, "p2-bob@example.com").await;
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/members"),
+        Some(&owner_token),
+        Some(json!({ "user_id": bob_id, "role": "VIEWER" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/spaces/{space_id}/audit"),
+        Some(&bob_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 撤销分享后公开读取失效。
+    let (status, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/documents/{root_id}/share"),
+        Some(&owner_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/public/documents/{token}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn websocket_ticket_requires_editor() {
+    let app = build_router(test_state().await);
+    let (owner_token, _) = register(&app, "ws@example.com").await;
+    let (_, space) = send(
+        &app,
+        Method::POST,
+        "/api/v1/spaces",
+        Some(&owner_token),
+        Some(json!({ "name": "WS 空间" })),
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let (_, doc) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&owner_token),
+        Some(json!({ "title": "实时文档" })),
+    )
+    .await;
+    let doc_id = doc["id"].as_str().unwrap().to_owned();
+
+    let (status, ticket) = send(
+        &app,
+        Method::POST,
+        "/api/v1/ws/ticket",
+        Some(&owner_token),
+        Some(json!({ "doc_id": doc_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ticket}");
+    assert_eq!(ticket["expires_in"], 30);
+
+    let (bob_token, bob_id) = register(&app, "ws-bob@example.com").await;
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/members"),
+        Some(&owner_token),
+        Some(json!({ "user_id": bob_id, "role": "VIEWER" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, body) = send(
+        &app,
+        Method::POST,
+        "/api/v1/ws/ticket",
+        Some(&bob_token),
+        Some(json!({ "doc_id": doc_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}

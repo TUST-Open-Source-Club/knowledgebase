@@ -14,7 +14,7 @@ use crate::dto::{
 use crate::entities::{document, document_version, user};
 use crate::error::{AppError, AppResult, FieldError};
 use crate::ids;
-use crate::service::permissions;
+use crate::service::{audit, permissions};
 use crate::state::AppState;
 use crate::validation;
 
@@ -49,6 +49,7 @@ pub async fn list_documents(
     }
 
     let paginator = selector
+        .order_by_asc(document::Column::SortOrder)
         .order_by_desc(document::Column::UpdatedAt)
         .paginate(state.db(), u64::from(page_query.page_size()));
     let total = paginator.num_items().await? as i64;
@@ -95,6 +96,7 @@ pub async fn create_document(
     ensure_title_available(state, space_id, &title, None).await?;
 
     let now = Utc::now().fixed_offset();
+    let sort_order = next_sort_order(state, space_id, parent_id).await?;
     let model = document::ActiveModel {
         id: Set(ids::next_id()),
         space_id: Set(space_id),
@@ -102,6 +104,7 @@ pub async fn create_document(
         title: Set(title),
         format: Set(format),
         revision: Set(0),
+        sort_order: Set(sort_order),
         content: Set(String::new()),
         created_by: Set(user_id),
         updated_by: Set(user_id),
@@ -144,6 +147,14 @@ pub async fn patch_document(
         )),
         None => None,
     };
+    let sort_order = match (input.sort_order, parent_id) {
+        (Some(order), _) => Some(order),
+        // 移动父节点但未显式排序时，放到新父节点末尾。
+        (None, Some(new_parent)) if new_parent != model.parent_id => {
+            Some(next_sort_order(state, model.space_id, new_parent).await?)
+        }
+        _ => None,
+    };
 
     let mut active: document::ActiveModel = model.into();
     if let Some(title) = title {
@@ -151,6 +162,9 @@ pub async fn patch_document(
     }
     if let Some(parent_id) = parent_id {
         active.parent_id = Set(parent_id);
+    }
+    if let Some(sort_order) = sort_order {
+        active.sort_order = Set(sort_order);
     }
     active.updated_by = Set(user_id);
     active.updated_at = Set(Utc::now().fixed_offset());
@@ -163,11 +177,23 @@ pub async fn delete_document(state: &AppState, user_id: i64, doc_id: i64) -> App
     let (model, _) = permissions::document_for_member(state.db(), doc_id, user_id).await?;
     permissions::require_role(state.db(), model.space_id, user_id, SpaceRole::Editor).await?;
 
+    let space_id = model.space_id;
+    let title = model.title.clone();
     let mut active: document::ActiveModel = model.into();
     active.deleted_at = Set(Some(Utc::now().fixed_offset()));
     active.updated_by = Set(user_id);
     active.updated_at = Set(Utc::now().fixed_offset());
     active.update(state.db()).await?;
+    audit::record(
+        state,
+        space_id,
+        user_id,
+        "document.delete",
+        "document",
+        Some(doc_id),
+        serde_json::json!({ "title": title }),
+    )
+    .await;
     Ok(())
 }
 
@@ -304,11 +330,23 @@ pub async fn restore_document(
     permissions::require_role(state.db(), model.space_id, user_id, SpaceRole::Editor).await?;
     ensure_title_available(state, model.space_id, &model.title, None).await?;
 
+    let space_id = model.space_id;
+    let title = model.title.clone();
     let mut active: document::ActiveModel = model.into();
     active.deleted_at = Set(None);
     active.updated_by = Set(user_id);
     active.updated_at = Set(Utc::now().fixed_offset());
     let updated = active.update(state.db()).await?;
+    audit::record(
+        state,
+        space_id,
+        user_id,
+        "document.restore",
+        "document",
+        Some(doc_id),
+        serde_json::json!({ "title": title }),
+    )
+    .await;
     meta(state, &updated).await
 }
 
@@ -369,7 +407,48 @@ async fn validate_parent(
     if parent.space_id != space_id {
         return Err(validation::invalid("parent_id", "父文档不属于当前空间"));
     }
+
+    // 防止把父节点移到自己的后代下形成环。
+    let mut cursor = parent.parent_id;
+    let mut guard = 0;
+    while let Some(ancestor_id) = cursor {
+        if Some(ancestor_id) == current_doc {
+            return Err(validation::invalid(
+                "parent_id",
+                "不能把文档移动到自己的子文档下",
+            ));
+        }
+        guard += 1;
+        if guard > 1000 {
+            return Err(AppError::Conflict("文档目录层级异常".to_owned()));
+        }
+        cursor = document::Entity::find_by_id(ancestor_id)
+            .one(state.db())
+            .await?
+            .and_then(|ancestor| ancestor.parent_id);
+    }
     Ok(parent_id)
+}
+
+async fn next_sort_order(
+    state: &AppState,
+    space_id: i64,
+    parent_id: Option<i64>,
+) -> AppResult<i64> {
+    let mut query = document::Entity::find()
+        .filter(document::Column::SpaceId.eq(space_id))
+        .filter(document::Column::DeletedAt.is_null());
+    query = match parent_id {
+        Some(parent_id) => query.filter(document::Column::ParentId.eq(parent_id)),
+        None => query.filter(document::Column::ParentId.is_null()),
+    };
+    let max = query
+        .order_by_desc(document::Column::SortOrder)
+        .one(state.db())
+        .await?
+        .map(|document| document.sort_order)
+        .unwrap_or(0);
+    Ok(max + 1)
 }
 
 /// 把局部操作应用到 Markdown 内容（偏移按 Unicode 字符计算）。

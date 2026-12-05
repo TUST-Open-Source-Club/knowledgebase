@@ -161,6 +161,7 @@ pub struct DocumentMetaDto {
     pub title: String,
     pub format: String,
     pub revision: i64,
+    pub sort_order: i64,
     pub created_by: UserBrief,
     pub updated_by: UserBrief,
     pub created_at: String,
@@ -180,6 +181,7 @@ impl DocumentMetaDto {
             title: model.title.clone(),
             format: model.format.clone(),
             revision: model.revision,
+            sort_order: model.sort_order,
             created_by: UserBrief::from(created_by),
             updated_by: UserBrief::from(updated_by),
             created_at: format_time(&model.created_at),
@@ -408,6 +410,7 @@ pub struct CreateDocumentInput {
 pub struct PatchDocumentInput {
     pub title: Option<String>,
     pub parent_id: Option<String>,
+    pub sort_order: Option<i64>,
 }
 
 /// 全量保存输入。
@@ -468,6 +471,43 @@ impl CommentAnchor {
     pub fn is_valid(&self) -> bool {
         self.kind == "text" && self.start < self.end
     }
+}
+
+/// 公开分享链接。
+#[derive(Debug, Clone, Serialize)]
+pub struct ShareLinkDto {
+    pub token: String,
+    pub url: String,
+    pub resource_type: String,
+    pub resource_id: String,
+    pub created_at: String,
+}
+
+/// 公开文档响应。
+#[derive(Debug, Clone, Serialize)]
+pub struct PublicDocumentDto {
+    pub document: DocumentMetaDto,
+    pub content: DocumentContentDto,
+}
+
+/// 公开空间响应。
+#[derive(Debug, Clone, Serialize)]
+pub struct PublicSpaceDto {
+    pub space: SpaceDto,
+    pub documents: Vec<DocumentMetaDto>,
+}
+
+/// 审计日志。
+#[derive(Debug, Clone, Serialize)]
+pub struct AuditLogDto {
+    pub id: String,
+    pub space_id: String,
+    pub actor: UserBrief,
+    pub action: String,
+    pub target_type: String,
+    pub target_id: Option<String>,
+    pub details: Option<serde_json::Value>,
+    pub created_at: String,
 }
 
 /// 评论创建输入。

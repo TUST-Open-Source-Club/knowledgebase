@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use sea_orm::DatabaseConnection;
 
+use crate::collab::CollabHub;
 use crate::config::AppConfig;
 use crate::rate_limit::RateLimiter;
 
@@ -16,6 +17,8 @@ pub struct AppState {
     pub config: AppConfig,
     /// 登录 / 注册等敏感接口的内存限流器。
     pub rate_limiter: Arc<RateLimiter>,
+    /// Yjs 实时协作房间与票据。
+    pub collab: Arc<CollabHub>,
 }
 
 impl AppState {
@@ -25,6 +28,7 @@ impl AppState {
             db,
             config,
             rate_limiter: Arc::new(RateLimiter::new()),
+            collab: Arc::new(CollabHub::new()),
         }
     }
 

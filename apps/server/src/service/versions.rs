@@ -11,7 +11,7 @@ use crate::dto::{
 };
 use crate::entities::{document, document_version, user};
 use crate::error::{AppError, AppResult};
-use crate::service::{documents, permissions};
+use crate::service::{audit, documents, permissions};
 use crate::state::AppState;
 
 /// 分页列出版本元数据（不返回正文）。
@@ -116,6 +116,16 @@ pub async fn rollback(
     )
     .await?;
     txn.commit().await?;
+    audit::record(
+        state,
+        updated.space_id,
+        user_id,
+        "version.rollback",
+        "document",
+        Some(updated.id),
+        serde_json::json!({ "target_version": version, "new_revision": new_revision }),
+    )
+    .await;
 
     let updated_by = user_by_id(state, user_id).await?;
     Ok(DocumentContentDto::from_model(&updated, &updated_by))
