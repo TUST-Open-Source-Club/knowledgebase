@@ -137,6 +137,16 @@
       if (!state.selection.empty) return;
       const from = state.selection.from;
       const before = state.doc.textBetween(Math.max(0, from - 300), from, '\n', '\n');
+      const block = before.match(/\$\$([\s\S]+?)\$\$(\s*)$/);
+      if (block && state.selection.$from.parent.type.name === 'paragraph') {
+        const end = from - (block[2]?.length ?? 0);
+        const start = end - (block[1]?.length ?? 0) - 4;
+        const node = state.schema.nodes.math_block?.create({ value: (block[1] ?? '').trim() });
+        if (node) {
+          view.dispatch(state.tr.replaceWith(start, end, node));
+          return;
+        }
+      }
       const match = before.match(/\$([^$\n]+)\$(\s*)$/);
       if (!match) return;
       const end = from - (match[2]?.length ?? 0);
