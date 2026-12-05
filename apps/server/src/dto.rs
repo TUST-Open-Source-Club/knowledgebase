@@ -117,6 +117,8 @@ pub struct SpaceDto {
     pub owner_id: String,
     pub my_role: String,
     pub doc_count: i64,
+    pub is_public: bool,
+    pub public_slug: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -130,10 +132,27 @@ impl SpaceDto {
             owner_id: model.owner_id.to_string(),
             my_role,
             doc_count,
+            is_public: model.is_public,
+            public_slug: model.public_slug.clone(),
             created_at: format_time(&model.created_at),
             updated_at: format_time(&model.updated_at),
         }
     }
+}
+
+/// 设置知识库公开访问。
+#[derive(Debug, Deserialize)]
+pub struct SetSpacePublicInput {
+    pub public: bool,
+    pub slug: Option<String>,
+}
+
+/// 公开访问设置结果。
+#[derive(Debug, Clone, Serialize)]
+pub struct SpacePublicDto {
+    pub is_public: bool,
+    pub slug: Option<String>,
+    pub url: Option<String>,
 }
 
 /// 空间成员。
@@ -654,7 +673,10 @@ pub struct TemporaryPasswordDto {
 /// 公开空间摘要（首页探索列表）。
 #[derive(Debug, Clone, Serialize)]
 pub struct PublicSpaceSummary {
+    /// 兼容旧分享接口；公开空间里等于 slug。
     pub token: String,
+    /// 干净公开地址 slug，例如 `/share/s/frontend-handbook`。
+    pub slug: String,
     pub space_id: String,
     pub name: String,
     pub description: String,

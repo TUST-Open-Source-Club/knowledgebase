@@ -65,6 +65,8 @@ pub async fn create_space(
         name: Set(name),
         description: Set(description),
         owner_id: Set(user_id),
+        is_public: Set(false),
+        public_slug: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
     }

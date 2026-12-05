@@ -12,6 +12,10 @@ pub struct Model {
     pub description: String,
     /// 创建者（所有者）用户 ID。
     pub owner_id: i64,
+    /// 是否公开知识库。
+    pub is_public: bool,
+    /// 公开地址 slug；`None` 表示未公开。
+    pub public_slug: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

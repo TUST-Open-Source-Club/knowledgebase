@@ -7,7 +7,7 @@ use sea_orm::{
 
 use crate::dto::{
     DocumentContentDto, DocumentMetaDto, PageQuery, PageResult, PublicDocumentDto, PublicSpaceDto,
-    PublicSpaceSummary, ShareLinkDto, SpaceDto, SpaceRole,
+    PublicSpaceSummary, SetSpacePublicInput, ShareLinkDto, SpaceDto, SpacePublicDto, SpaceRole,
 };
 use crate::entities::{document, share_link, space, user};
 use crate::error::{AppError, AppResult};
@@ -130,14 +130,107 @@ pub async fn revoke_space_share(state: &AppState, user_id: i64, space_id: i64) -
     Ok(())
 }
 
-/// 首页公开空间列表：只列出创建了空间分享链接的空间。
+/// 开启 / 关闭知识库公开访问，并设置公开地址 slug。
+pub async fn set_space_public(
+    state: &AppState,
+    user_id: i64,
+    space_id: i64,
+    input: SetSpacePublicInput,
+) -> AppResult<SpacePublicDto> {
+    permissions::require_role(state.db(), space_id, user_id, SpaceRole::Owner).await?;
+    let space = permissions::find_space(state.db(), space_id).await?;
+
+    if !input.public {
+        let mut active: space::ActiveModel = space.into();
+        active.is_public = Set(false);
+        active.public_slug = Set(None);
+        active.updated_at = Set(Utc::now().fixed_offset());
+        active.update(state.db()).await?;
+        audit::record(
+            state,
+            space_id,
+            user_id,
+            "space.public.update",
+            "space",
+            Some(space_id),
+            serde_json::json!({ "public": false }),
+        )
+        .await;
+        return Ok(SpacePublicDto {
+            is_public: false,
+            slug: None,
+            url: None,
+        });
+    }
+
+    let requested = input
+        .slug
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .or_else(|| space.public_slug.clone())
+        .unwrap_or_else(|| format!("space-{}", space.id));
+    let slug = normalize_slug(&requested, space.id);
+    if let Some(other) = space::Entity::find()
+        .filter(space::Column::PublicSlug.eq(&slug))
+        .filter(space::Column::Id.ne(space_id))
+        .one(state.db())
+        .await?
+    {
+        return Err(AppError::Conflict(format!(
+            "公开地址已被「{}」使用，请换一个",
+            other.name
+        )));
+    }
+
+    let mut active: space::ActiveModel = space.into();
+    active.is_public = Set(true);
+    active.public_slug = Set(Some(slug.clone()));
+    active.updated_at = Set(Utc::now().fixed_offset());
+    active.update(state.db()).await?;
+    audit::record(
+        state,
+        space_id,
+        user_id,
+        "space.public.update",
+        "space",
+        Some(space_id),
+        serde_json::json!({ "public": true, "slug": slug }),
+    )
+    .await;
+    Ok(SpacePublicDto {
+        is_public: true,
+        slug: Some(slug.clone()),
+        url: Some(format!("/share/s/{slug}")),
+    })
+}
+
+fn normalize_slug(value: &str, space_id: i64) -> String {
+    let mut slug = String::new();
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+        } else if (ch == '-' || ch == '_' || ch.is_whitespace()) && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_matches('-').to_owned();
+    if slug.len() < 3 {
+        return format!("space-{}", space_id);
+    }
+    slug.chars().take(64).collect()
+}
+
+/// 首页公开空间列表：只列出明确开启公开访问的知识库。
 pub async fn public_spaces(
     state: &AppState,
     query: &PageQuery,
 ) -> AppResult<PageResult<PublicSpaceSummary>> {
-    let paginator = share_link::Entity::find()
-        .filter(share_link::Column::SpaceId.is_not_null())
-        .order_by_desc(share_link::Column::CreatedAt)
+    let paginator = space::Entity::find()
+        .filter(space::Column::IsPublic.eq(true))
+        .filter(space::Column::PublicSlug.is_not_null())
+        .order_by_desc(space::Column::UpdatedAt)
         .paginate(state.db(), u64::from(query.page_size()));
     let total = paginator.num_items().await? as i64;
     let rows = paginator
@@ -145,20 +238,18 @@ pub async fn public_spaces(
         .await?;
 
     let mut items = Vec::with_capacity(rows.len());
-    for link in rows {
-        let Some(space_id) = link.space_id else {
-            continue;
-        };
-        let Some(space) = space::Entity::find_by_id(space_id).one(state.db()).await? else {
+    for space in rows {
+        let Some(slug) = space.public_slug.clone() else {
             continue;
         };
         let doc_count = document::Entity::find()
-            .filter(document::Column::SpaceId.eq(space_id))
+            .filter(document::Column::SpaceId.eq(space.id))
             .filter(document::Column::DeletedAt.is_null())
             .count(state.db())
             .await? as i64;
         items.push(PublicSpaceSummary {
-            token: link.token,
+            token: slug.clone(),
+            slug,
             space_id: space.id.to_string(),
             name: space.name,
             description: space.description,
@@ -167,6 +258,22 @@ pub async fn public_spaces(
         });
     }
     Ok(PageResult::new(total, query, items))
+}
+
+async fn find_public_space(state: &AppState, key: &str) -> AppResult<space::Model> {
+    if let Some(space) = space::Entity::find()
+        .filter(space::Column::PublicSlug.eq(key))
+        .filter(space::Column::IsPublic.eq(true))
+        .one(state.db())
+        .await?
+    {
+        return Ok(space);
+    }
+    let link = find_link(state, key).await?;
+    let space_id = link
+        .space_id
+        .ok_or_else(|| AppError::NotFound("公开知识库不存在".to_owned()))?;
+    permissions::find_space(state.db(), space_id).await
 }
 
 /// 公开读取文档（无需登录）。
@@ -188,11 +295,8 @@ pub async fn public_document(state: &AppState, token: &str) -> AppResult<PublicD
 
 /// 公开读取空间（无需登录）。
 pub async fn public_space(state: &AppState, token: &str) -> AppResult<PublicSpaceDto> {
-    let link = find_link(state, token).await?;
-    let space_id = link
-        .space_id
-        .ok_or_else(|| AppError::NotFound("分享链接不存在".to_owned()))?;
-    let space = permissions::find_space(state.db(), space_id).await?;
+    let space = find_public_space(state, token).await?;
+    let space_id = space.id;
     let rows = document::Entity::find()
         .filter(document::Column::SpaceId.eq(space_id))
         .filter(document::Column::DeletedAt.is_null())
@@ -223,10 +327,8 @@ pub async fn public_space_document(
     token: &str,
     doc_id: i64,
 ) -> AppResult<PublicDocumentDto> {
-    let link = find_link(state, token).await?;
-    let space_id = link
-        .space_id
-        .ok_or_else(|| AppError::NotFound("分享链接不存在".to_owned()))?;
+    let space = find_public_space(state, token).await?;
+    let space_id = space.id;
     let document = permissions::find_active_document(state.db(), doc_id).await?;
     if document.space_id != space_id {
         return Err(AppError::NotFound("文档不存在".to_owned()));

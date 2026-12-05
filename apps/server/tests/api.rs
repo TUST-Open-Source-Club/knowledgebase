@@ -823,15 +823,35 @@ async fn tree_share_and_audit_flow() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{space_share}");
-    let space_token = space_share["token"].as_str().unwrap().to_owned();
+    let _space_token = space_share["token"].as_str().unwrap().to_owned();
+    let public_slug = format!("tree-space-{space_id}");
+    let (status, public_setting) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/spaces/{space_id}/public"),
+        Some(&owner_token),
+        Some(json!({ "public": true, "slug": public_slug })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{public_setting}");
+    assert_eq!(public_setting["slug"], public_slug);
+
     let (status, public_list) = send(&app, Method::GET, "/api/v1/public/spaces", None, None).await;
     assert_eq!(status, StatusCode::OK, "{public_list}");
     assert!(public_list["total"].as_i64().unwrap() >= 1);
+    assert!(
+        public_list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["slug"] == public_slug),
+        "{public_list}"
+    );
 
     let (status, public_space) = send(
         &app,
         Method::GET,
-        &format!("/api/v1/public/spaces/{space_token}"),
+        &format!("/api/v1/public/spaces/{public_slug}"),
         None,
         None,
     )
@@ -841,7 +861,7 @@ async fn tree_share_and_audit_flow() {
     let (status, _) = send(
         &app,
         Method::GET,
-        &format!("/api/v1/public/spaces/{space_token}/documents/{child_id}"),
+        &format!("/api/v1/public/spaces/{public_slug}/documents/{child_id}"),
         None,
         None,
     )
@@ -1260,4 +1280,89 @@ async fn autosave_does_not_create_versions() {
     )
     .await;
     assert_eq!(versions["total"], 1);
+}
+
+#[tokio::test]
+async fn public_space_slug_can_be_toggled() {
+    let app = build_router(test_state().await);
+    let (token, _) = register(&app, "public-space@example.com").await;
+    let (_, space) = send(
+        &app,
+        Method::POST,
+        "/api/v1/spaces",
+        Some(&token),
+        Some(json!({ "name": "公开知识库" })),
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let (_, doc) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&token),
+        Some(json!({ "title": "公开文档" })),
+    )
+    .await;
+    let doc_id = doc["id"].as_str().unwrap().to_owned();
+
+    let (status, setting) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/spaces/{space_id}/public"),
+        Some(&token),
+        Some(json!({ "public": true, "slug": "open-handbook" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{setting}");
+    assert_eq!(setting["slug"], "open-handbook");
+
+    let (status, list) = send(&app, Method::GET, "/api/v1/public/spaces", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["slug"] == "open-handbook")
+    );
+
+    let (status, public_space) = send(
+        &app,
+        Method::GET,
+        "/api/v1/public/spaces/open-handbook",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{public_space}");
+    assert_eq!(public_space["space"]["is_public"], true);
+    assert_eq!(public_space["documents"].as_array().unwrap().len(), 1);
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/public/spaces/open-handbook/documents/{doc_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/spaces/{space_id}/public"),
+        Some(&token),
+        Some(json!({ "public": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        "/api/v1/public/spaces/open-handbook",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
