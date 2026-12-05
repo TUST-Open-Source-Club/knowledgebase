@@ -8,9 +8,16 @@
 //! | `APP_RUN_MIGRATIONS` | `true` | 启动时是否自动执行迁移 |
 //! | `APP_CORS_ORIGINS` | 空（允许任意来源） | 允许的跨域来源，逗号分隔 |
 //! | `APP_REQUEST_TIMEOUT_SECS` | `30` | 请求超时时间（秒） |
+//! | `APP_JWT_SECRET` | 开发占位值 | 访问令牌签名密钥，生产必须显式配置 |
+//! | `APP_ACCESS_TOKEN_TTL_SECS` | `7200` | 访问令牌有效期（秒） |
+//! | `APP_REFRESH_TOKEN_TTL_DAYS` | `30` | 刷新令牌有效期（天） |
+//! | `APP_TOTP_KEY` | 开发占位值 | TOTP 密钥加密口令，生产必须显式配置 |
+//! | `APP_MEDIA_DIR` | `data/media` | 媒体文件存储目录 |
+//! | `APP_MAX_UPLOAD_BYTES` | `20971520` | 单文件上传上限（20MB） |
 //! | `RUST_LOG` | `info` | 日志过滤表达式 |
 
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::{env, net::SocketAddr};
 
 use thiserror::Error;
@@ -47,6 +54,18 @@ pub struct AppConfig {
     pub cors_origins: Vec<String>,
     /// 单个请求的超时时间（秒）。
     pub request_timeout_secs: u64,
+    /// JWT 签名密钥（HS256）。
+    pub jwt_secret: String,
+    /// 访问令牌有效期（秒）。
+    pub access_token_ttl_secs: i64,
+    /// 刷新令牌有效期（天）。
+    pub refresh_token_ttl_days: i64,
+    /// TOTP 密钥加密口令（经 SHA-256 派生 AES-256 密钥）。
+    pub totp_key: String,
+    /// 媒体文件存储目录。
+    pub media_dir: PathBuf,
+    /// 单文件上传上限（字节）。
+    pub max_upload_bytes: usize,
 }
 
 impl AppConfig {
@@ -66,6 +85,15 @@ impl AppConfig {
         let port = parse_env("APP_PORT", 8080_u16)?;
         let run_migrations = parse_env("APP_RUN_MIGRATIONS", true)?;
         let request_timeout_secs = parse_env("APP_REQUEST_TIMEOUT_SECS", 30_u64)?;
+        let access_token_ttl_secs = parse_env("APP_ACCESS_TOKEN_TTL_SECS", 7200_i64)?;
+        let refresh_token_ttl_days = parse_env("APP_REFRESH_TOKEN_TTL_DAYS", 30_i64)?;
+        let max_upload_bytes = parse_env("APP_MAX_UPLOAD_BYTES", 20 * 1024 * 1024_usize)?;
+        let jwt_secret = env::var("APP_JWT_SECRET")
+            .unwrap_or_else(|_| "dev-insecure-jwt-secret-change-me".to_owned());
+        let totp_key = env::var("APP_TOTP_KEY")
+            .unwrap_or_else(|_| "dev-insecure-totp-key-change-me".to_owned());
+        let media_dir =
+            PathBuf::from(env::var("APP_MEDIA_DIR").unwrap_or_else(|_| "data/media".to_owned()));
 
         let database_url =
             env::var("DATABASE_URL").map_err(|_| ConfigError::Missing("DATABASE_URL"))?;
@@ -89,6 +117,12 @@ impl AppConfig {
             log_filter: env::var("RUST_LOG").unwrap_or_else(|_| "info".to_owned()),
             cors_origins,
             request_timeout_secs,
+            jwt_secret,
+            access_token_ttl_secs,
+            refresh_token_ttl_days,
+            totp_key,
+            media_dir,
+            max_upload_bytes,
         })
     }
 
@@ -102,6 +136,12 @@ impl AppConfig {
             log_filter: "warn".to_owned(),
             cors_origins: Vec::new(),
             request_timeout_secs: 30,
+            jwt_secret: "test-jwt-secret".to_owned(),
+            access_token_ttl_secs: 7200,
+            refresh_token_ttl_days: 30,
+            totp_key: "test-totp-key".to_owned(),
+            media_dir: std::env::temp_dir().join("knowledgebase-test-media"),
+            max_upload_bytes: 20 * 1024 * 1024,
         }
     }
 

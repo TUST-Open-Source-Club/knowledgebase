@@ -117,6 +117,12 @@ cp .env.example .env
 | `APP_CORS_ORIGINS` | 空（允许任意来源） | 允许的跨域来源，逗号分隔，例如 `http://localhost:3000` |
 | `APP_REQUEST_TIMEOUT_SECS` | `30` | 单个请求超时时间（秒） |
 | `RUST_LOG` | `info` | `tracing` 过滤表达式，如 `info,knowledgebase_server=debug` |
+| `APP_JWT_SECRET` | 开发占位值 | JWT 签名密钥；生产必须替换 |
+| `APP_ACCESS_TOKEN_TTL_SECS` | `7200` | 访问令牌有效期（秒） |
+| `APP_REFRESH_TOKEN_TTL_DAYS` | `30` | 刷新令牌有效期（天） |
+| `APP_TOTP_KEY` | 开发占位值 | TOTP 密钥加密口令；生产必须替换 |
+| `APP_MEDIA_DIR` | `data/media` | 媒体文件存储目录 |
+| `APP_MAX_UPLOAD_BYTES` | `20971520` | 单文件上传上限（字节，默认 20MB） |
 
 > `DATABASE_URL` 缺失或为空时服务会直接启动失败，并打印「缺少必填环境变量 `DATABASE_URL`」。
 

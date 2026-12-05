@@ -5,16 +5,19 @@ use serde_json::json;
 
 use crate::state::AppState;
 
+pub mod auth;
+pub mod documents;
 pub mod health;
+pub mod spaces;
+pub mod users;
 
 /// `/api/v1` 下的业务路由。
-///
-/// 当前为空骨架，后续按模块挂载：
-/// - `auth`：注册 / 登录 / 刷新令牌 / 登出
-/// - `spaces`：空间与成员管理
-/// - `documents`：文档 CRUD、回收站、历史版本
 pub fn api_router() -> Router<AppState> {
     Router::new()
+        .nest("/auth", auth::router())
+        .nest("/users", users::router())
+        .nest("/spaces", spaces::router())
+        .nest("/documents", documents::router())
 }
 
 /// 未匹配路由的统一 404 响应（JSON，而不是纯文本）。
