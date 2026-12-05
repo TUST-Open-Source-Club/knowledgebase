@@ -123,7 +123,7 @@ cp .env.example .env
 | `APP_TOTP_KEY` | 开发占位值 | TOTP 密钥加密口令；生产必须替换 |
 | `APP_MEDIA_DIR` | `data/media` | 媒体文件存储目录 |
 | `APP_MAX_UPLOAD_BYTES` | `20971520` | 单文件上传上限（字节，默认 20MB） |
-| `NUXT_PUBLIC_API_BASE` | `http://127.0.0.1:8080/api/v1` | 前端调用的后端 API 地址（Nuxt runtimeConfig） |
+| `NUXT_PUBLIC_API_BASE` | `http://localhost:8080/api/v1` | 前端调用的后端 API 地址（Nuxt runtimeConfig）；媒体 Cookie 需前后端同 host |
 
 > `DATABASE_URL` 缺失或为空时服务会直接启动失败，并打印「缺少必填环境变量 `DATABASE_URL`」。
 
