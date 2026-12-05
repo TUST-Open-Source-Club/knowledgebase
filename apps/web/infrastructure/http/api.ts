@@ -1,0 +1,139 @@
+// 业务 API：一个模块一组函数，页面与 store 不直接拼 URL。
+
+import type {
+  AuthResponse,
+  Comment,
+  DiffResult,
+  DocumentContent,
+  DocumentMeta,
+  MediaMeta,
+  PageResult,
+  SearchHit,
+  Space,
+  SpaceMember,
+  User,
+  UserBrief,
+  VersionMeta,
+} from '~/types/api';
+import { apiFetch } from './client';
+
+export const authApi = {
+  register: (input: { email: string; password: string; name: string }) =>
+    apiFetch<AuthResponse>('/auth/register', { method: 'POST', body: input, auth: false }),
+  login: (input: { email: string; password: string }) =>
+    apiFetch<AuthResponse>('/auth/login', { method: 'POST', body: input, auth: false }),
+  login2fa: (input: { challenge_id: string; code: string }) =>
+    apiFetch<AuthResponse>('/auth/login/2fa', { method: 'POST', body: input, auth: false }),
+  logout: () => apiFetch<undefined>('/auth/logout', { method: 'POST' }),
+  me: () => apiFetch<User>('/auth/me'),
+  changePassword: (input: { old_password: string; new_password: string }) =>
+    apiFetch<undefined>('/auth/password', { method: 'POST', body: input }),
+  totpSetup: () =>
+    apiFetch<{ secret: string; otpauth_url: string }>('/auth/totp/setup', { method: 'POST' }),
+  totpEnable: (code: string) =>
+    apiFetch<undefined>('/auth/totp/enable', { method: 'POST', body: { code } }),
+  totpDisable: (code: string) =>
+    apiFetch<undefined>('/auth/totp/disable', { method: 'POST', body: { code } }),
+};
+
+export const usersApi = {
+  get: (id: string) => apiFetch<User>(`/users/${id}`),
+  updateMe: (input: { name?: string; avatar_url?: string }) =>
+    apiFetch<User>('/users/me', { method: 'PATCH', body: input }),
+  search: (q: string) => apiFetch<UserBrief[]>(`/users/search?q=${encodeURIComponent(q)}`),
+};
+
+export const spaceApi = {
+  list: (page = 1, pageSize = 20) =>
+    apiFetch<PageResult<Space>>(`/spaces?page=${page}&page_size=${pageSize}`),
+  create: (input: { name: string; description?: string }) =>
+    apiFetch<Space>('/spaces', { method: 'POST', body: input }),
+  get: (id: string) => apiFetch<Space>(`/spaces/${id}`),
+  update: (id: string, input: { name?: string; description?: string }) =>
+    apiFetch<Space>(`/spaces/${id}`, { method: 'PATCH', body: input }),
+  remove: (id: string) => apiFetch<undefined>(`/spaces/${id}`, { method: 'DELETE' }),
+  members: (id: string, page = 1, pageSize = 50) =>
+    apiFetch<PageResult<SpaceMember>>(`/spaces/${id}/members?page=${page}&page_size=${pageSize}`),
+  addMember: (id: string, input: { user_id: string; role: string }) =>
+    apiFetch<SpaceMember>(`/spaces/${id}/members`, { method: 'POST', body: input }),
+  updateMember: (id: string, userId: string, role: string) =>
+    apiFetch<SpaceMember>(`/spaces/${id}/members/${userId}`, { method: 'PATCH', body: { role } }),
+  removeMember: (id: string, userId: string) =>
+    apiFetch<undefined>(`/spaces/${id}/members/${userId}`, { method: 'DELETE' }),
+  documents: (id: string, page = 1, pageSize = 50, keyword = '') =>
+    apiFetch<PageResult<DocumentMeta>>(
+      `/spaces/${id}/documents?page=${page}&page_size=${pageSize}${
+        keyword ? `&keyword=${encodeURIComponent(keyword)}` : ''
+      }`
+    ),
+  createDocument: (id: string, input: { title: string; format?: string }) =>
+    apiFetch<DocumentMeta>(`/spaces/${id}/documents`, { method: 'POST', body: input }),
+  trash: (id: string, page = 1, pageSize = 20) =>
+    apiFetch<PageResult<DocumentMeta>>(`/spaces/${id}/trash?page=${page}&page_size=${pageSize}`),
+};
+
+export const documentApi = {
+  get: (id: string) => apiFetch<DocumentMeta>(`/documents/${id}`),
+  update: (id: string, input: { title?: string; parent_id?: string | null }) =>
+    apiFetch<DocumentMeta>(`/documents/${id}`, { method: 'PATCH', body: input }),
+  remove: (id: string) => apiFetch<undefined>(`/documents/${id}`, { method: 'DELETE' }),
+  restore: (id: string) => apiFetch<DocumentMeta>(`/documents/${id}/restore`, { method: 'POST' }),
+  content: (id: string) => apiFetch<DocumentContent>(`/documents/${id}/content`),
+  putContent: (id: string, content: string) =>
+    apiFetch<DocumentContent>(`/documents/${id}/content`, { method: 'PUT', body: { content } }),
+  patchContent: (id: string, baseRev: number, content: string, previousContent: string) =>
+    apiFetch<{ revision: number }>(`/documents/${id}/content`, {
+      method: 'PATCH',
+      body: {
+        base_rev: baseRev,
+        ops: [
+          {
+            type: 'replace',
+            start: 0,
+            end: [...previousContent].length,
+            text: content,
+          },
+        ],
+      },
+    }),
+  versions: (id: string, page = 1, pageSize = 20) =>
+    apiFetch<PageResult<VersionMeta>>(
+      `/documents/${id}/versions?page=${page}&page_size=${pageSize}`
+    ),
+  version: (id: string, version: number) =>
+    apiFetch<DocumentContent>(`/documents/${id}/versions/${version}`),
+  diff: (id: string, target: number, base: number) =>
+    apiFetch<DiffResult>(`/documents/${id}/versions/${target}/diff?base=${base}`),
+  rollback: (id: string, version: number) =>
+    apiFetch<DocumentContent>(`/documents/${id}/versions/${version}/rollback`, { method: 'POST' }),
+};
+
+export const commentApi = {
+  list: (docId: string, resolved?: boolean) =>
+    apiFetch<Comment[]>(
+      `/documents/${docId}/comments${resolved === undefined ? '' : `?resolved=${resolved}`}`
+    ),
+  create: (
+    docId: string,
+    input: { anchor: { type: 'text'; start: number; end: number }; body: string }
+  ) => apiFetch<Comment>(`/documents/${docId}/comments`, { method: 'POST', body: input }),
+  reply: (commentId: string, body: string) =>
+    apiFetch<Comment>(`/comments/${commentId}/replies`, { method: 'POST', body: { body } }),
+  resolve: (commentId: string) =>
+    apiFetch<Comment>(`/comments/${commentId}/resolve`, { method: 'POST' }),
+  remove: (commentId: string) =>
+    apiFetch<undefined>(`/comments/${commentId}`, { method: 'DELETE' }),
+};
+
+export const mediaApi = {
+  upload: (form: FormData) => apiFetch<MediaMeta>('/media', { method: 'POST', body: form }),
+};
+
+export const searchApi = {
+  search: (q: string, spaceId?: string, page = 1, pageSize = 20) =>
+    apiFetch<PageResult<SearchHit>>(
+      `/search?q=${encodeURIComponent(q)}&page=${page}&page_size=${pageSize}${
+        spaceId ? `&space_id=${spaceId}` : ''
+      }`
+    ),
+};

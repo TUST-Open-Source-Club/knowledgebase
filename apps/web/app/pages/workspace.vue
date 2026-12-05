@@ -1,5 +1,10 @@
+<script setup lang="ts">
+  useHead({ title: '工作台 · 开源协会知识库' });
+  await navigateTo('/spaces', { replace: true });
+</script>
+
 <template>
   <section class="page-placeholder">
-    <h1>工作台</h1>
+    <p>正在进入工作台…</p>
   </section>
 </template>
