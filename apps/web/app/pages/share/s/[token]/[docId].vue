@@ -3,13 +3,12 @@
   definePageMeta({ layout: 'public', alias: ['/p/:token/:docId'] });
 
   const route = useRoute();
-  const config = useRuntimeConfig();
   const site = await useSiteSettings();
   const token = computed(() => String(route.params.token));
   const docId = computed(() => String(route.params.docId));
   const { data, error } = await useFetch<PublicDocument>(
     () => `/public/spaces/${token.value}/documents/${docId.value}`,
-    { baseURL: config.public.apiBase }
+    { baseURL: useApiBase() }
   );
 
   const html = computed(() =>

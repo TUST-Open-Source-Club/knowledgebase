@@ -1,8 +1,8 @@
 // 为搜索引擎提供公开分享页的 sitemap；数据来自后端公开接口，不包含私有空间。
 export default defineEventHandler(async (event) => {
-  const config = useRuntimeConfig(event);
   const origin = getRequestURL(event).origin;
-  const base = config.public.apiBase.replace(/\/$/, '');
+  const config = useRuntimeConfig(event);
+  const base = String(config.apiInternalBase || config.public.apiBase).replace(/\/$/, '');
   const spaces = await $fetch<{
     items: { token: string; slug?: string; space_id: string; updated_at: string }[];
   }>(`${base}/public/spaces?page=1&page_size=100`);

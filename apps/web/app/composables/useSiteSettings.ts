@@ -20,10 +20,9 @@ export const defaultSiteSettings: SiteSettings = {
  * 所有布局、标题与公开页都应从这里读取名称 / Logo / 创建者信息。
  */
 export async function useSiteSettings() {
-  const config = useRuntimeConfig();
   const site = useState<SiteSettings>('site-settings', () => ({ ...defaultSiteSettings }));
   const { data } = await useFetch<SiteSettings>('/site', {
-    baseURL: config.public.apiBase,
+    baseURL: useApiBase(),
     key: 'site-settings',
     default: () => ({ ...defaultSiteSettings }),
   });

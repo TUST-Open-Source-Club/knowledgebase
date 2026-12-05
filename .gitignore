@@ -23,6 +23,7 @@ coverage/
 .env
 .env.*
 !.env.example
+!.env.docker.example
 
 # ---- 编辑器 / 系统 ----
 .idea/

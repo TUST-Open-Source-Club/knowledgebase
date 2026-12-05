@@ -9,9 +9,8 @@
     ogType: 'website',
     ogSiteName: () => site.value.site_name,
   });
-  const config = useRuntimeConfig();
   const { data: publicSpaces } = await useFetch<PageResult<PublicSpaceSummary>>('/public/spaces', {
-    baseURL: config.public.apiBase,
+    baseURL: useApiBase(),
     query: { page: 1, page_size: 12 },
   });
 </script>

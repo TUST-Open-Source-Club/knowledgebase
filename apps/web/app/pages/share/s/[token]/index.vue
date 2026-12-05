@@ -3,11 +3,10 @@
   definePageMeta({ layout: 'public', alias: ['/p/:token'] });
 
   const route = useRoute();
-  const config = useRuntimeConfig();
   const site = await useSiteSettings();
   const token = computed(() => String(route.params.token));
   const { data, error } = await useFetch<PublicSpace>(() => `/public/spaces/${token.value}`, {
-    baseURL: config.public.apiBase,
+    baseURL: useApiBase(),
   });
   const canonical = useRequestURL().href;
 

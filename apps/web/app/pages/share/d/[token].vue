@@ -3,11 +3,10 @@
   definePageMeta({ layout: 'public' });
 
   const route = useRoute();
-  const config = useRuntimeConfig();
   const site = await useSiteSettings();
   const token = computed(() => String(route.params.token));
   const { data, error } = await useFetch<PublicDocument>(() => `/public/documents/${token.value}`, {
-    baseURL: config.public.apiBase,
+    baseURL: useApiBase(),
   });
 
   const html = computed(() =>

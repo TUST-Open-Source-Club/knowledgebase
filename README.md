@@ -12,7 +12,7 @@
 - **类语雀的核心闭环**：空间 → 文档 → 历史版本，权限按空间粒度控制；支持树形目录、拖拽排序、实时协作与公开分享。
 - **多人协作不丢数据**：乐观锁（`documents.revision`）+ 每次保存生成版本快照，冲突返回 409 并给出服务端最新版本号。
 - **对新人友好的工程样板**：目录边界清晰、中文注释、文档与代码同步，Rust 初学者也能参与。
-- **本地零门槛**：Docker 一键起数据库，或直接用 SQLite 单文件运行。
+- **本地零门槛**：Docker Compose 一键起完整栈，或直接用 SQLite 单文件运行。
 
 ## 功能概览
 
@@ -132,7 +132,7 @@ tustosc-knowledgebase/
 ### 1. 启动数据库
 
 ```bash
-docker compose up -d
+docker compose up -d postgres
 ```
 
 默认启动 PostgreSQL：端口 `5432`，数据库 / 用户 / 密码均为 `knowledgebase`。
@@ -172,6 +172,34 @@ pnpm --filter knowledgebase-web dev
 
 > 更完整的数据库、迁移、调试说明见 [`docs/development.md`](docs/development.md)。
 
+## Docker Compose 一键部署
+
+完整栈包含 PostgreSQL、Rust 后端和 Nuxt 前端：
+
+```bash
+cp .env.docker.example .env
+# 修改 .env 里的 APP_JWT_SECRET / APP_TOTP_KEY
+
+docker compose up -d --build
+```
+
+访问：
+
+- 前端：<http://localhost:3000>
+- 后端健康检查：<http://localhost:8080/healthz>
+
+数据与媒体文件分别在 `postgres-data`、`media-data` 卷中。只拉取已发布镜像、不本地构建：
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+镜像由 GitHub Actions 在 `main` / `v*` 标签推送时构建并发布到 GHCR：
+
+- `ghcr.io/tust-open-source-club/knowledgebase-server`
+- `ghcr.io/tust-open-source-club/knowledgebase-web`
+
 ## 常用命令
 
 | 命令 | 说明 |
@@ -191,7 +219,8 @@ pnpm --filter knowledgebase-web dev
 | `pnpm typecheck` | TypeScript / vue-tsc 类型检查 |
 | `pnpm test` | Vitest 单元测试 |
 | `pnpm build` | 前端生产构建 |
-| `docker compose up -d` / `down` | 启停本地数据库 |
+| `docker compose up -d postgres` / `down` | 启停本地数据库 |
+| `docker compose up -d --build` | 构建并启动完整应用 |
 
 ## 环境变量
 
@@ -212,7 +241,8 @@ pnpm --filter knowledgebase-web dev
 | `APP_TOTP_KEY` | 开发占位值 | TOTP 密钥加密口令（生产必须替换） |
 | `APP_MEDIA_DIR` | `data/media` | 媒体文件存储目录 |
 | `APP_MAX_UPLOAD_BYTES` | `20971520` | 单文件上传上限（字节） |
-| `NUXT_PUBLIC_API_BASE` | `http://localhost:8080/api/v1` | 前端调用的后端 API 地址（Nuxt runtimeConfig） |
+| `NUXT_PUBLIC_API_BASE` | `http://localhost:8080/api/v1` | 浏览器访问的后端 API 地址 |
+| `NUXT_API_INTERNAL_BASE` | 同 `NUXT_PUBLIC_API_BASE` | SSR / 容器内部访问后端的地址（Compose 中为 `http://server:8080/api/v1`） |
 
 ## 文档索引
 

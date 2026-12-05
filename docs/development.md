@@ -44,7 +44,7 @@ rustup component add rustfmt clippy
 
 ```bash
 # 根目录执行
-docker compose up -d
+docker compose up -d postgres
 ```
 
 默认参数：
@@ -123,7 +123,8 @@ cp .env.example .env
 | `APP_TOTP_KEY` | 开发占位值 | TOTP 密钥加密口令；生产必须替换 |
 | `APP_MEDIA_DIR` | `data/media` | 媒体文件存储目录 |
 | `APP_MAX_UPLOAD_BYTES` | `20971520` | 单文件上传上限（字节，默认 20MB） |
-| `NUXT_PUBLIC_API_BASE` | `http://localhost:8080/api/v1` | 前端调用的后端 API 地址（Nuxt runtimeConfig）；媒体 Cookie 需前后端同 host |
+| `NUXT_PUBLIC_API_BASE` | `http://localhost:8080/api/v1` | 浏览器访问的后端 API 地址；媒体 Cookie 需前后端同 host |
+| `NUXT_API_INTERNAL_BASE` | 同 `NUXT_PUBLIC_API_BASE` | SSR / 容器内部访问后端的地址；Compose 中为 `http://server:8080/api/v1` |
 
 > `DATABASE_URL` 缺失或为空时服务会直接启动失败，并打印「缺少必填环境变量 `DATABASE_URL`」。
 
@@ -132,7 +133,7 @@ cp .env.example .env
 ```bash
 # 根目录
 cp .env.example .env          # 首次运行
-docker compose up -d          # 首次运行
+docker compose up -d postgres # 首次运行
 cargo run -p knowledgebase-server
 ```
 
@@ -381,6 +382,18 @@ apps/server/src/
 - 实现 `GET /api/v1/users/me` 的骨架（鉴权可以先返回固定测试用户），包括路由、DTO、错误处理与集成测试。
 - 学习点：分层职责、`AppState` 注入、错误模型、`tower::oneshot` 测试、CORS 与请求 ID。
 - 验证：`cargo test`，并用前端或 `curl` 实际请求。
+
+## 容器部署
+
+```bash
+cp .env.docker.example .env
+docker compose up -d --build
+```
+
+后端镜像在 `apps/server/Dockerfile`，前端镜像在 `apps/web/Dockerfile`；Compose 会同时启动 PostgreSQL、后端（8080）与前端（3000）。GitHub Actions 的 `docker-publish.yml` 会在 `main` / `v*` 推送时构建并发布到 GHCR：
+
+- `ghcr.io/tust-open-source-club/knowledgebase-server`
+- `ghcr.io/tust-open-source-club/knowledgebase-web`
 
 ## 常见问题
 
