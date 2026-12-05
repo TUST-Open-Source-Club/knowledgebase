@@ -2,7 +2,7 @@
 
 本文描述「类语雀知识库」的整体架构：系统目标、后端分层、关键流程、数据模型、多数据库策略、横切关注点和演进路线。
 
-> **当前阶段说明**：仓库处于 **P0/P1 已实现阶段**。已实现：Rust workspace、配置加载、多数据库连接、迁移、统一错误模型、请求 ID / 日志 / 超时 / CORS 中间件、健康检查、9 张表及 SeaORM 实体，以及认证、用户、空间、文档、版本、评论、媒体、搜索接口；前端提供登录注册、空间与成员、Milkdown 编辑、版本、评论、搜索与账号设置页面。P2（实时协作、公开分享、操作审计、树形目录界面）待排期。**产品范围与优先级以 [`prd.md`](prd.md) 为准，接口路径、字段与错误码以 [`api.md`](api.md) 为准**；源码是最终事实来源。
+> **当前阶段说明**：仓库处于 **P0/P1/P2 已实现阶段**。已实现：Rust workspace、配置加载、多数据库连接、迁移、统一错误模型、请求 ID / 日志 / 超时 / CORS 中间件、健康检查、11 张表及 SeaORM 实体，以及认证、用户、空间、文档、版本、评论、媒体、搜索接口；前端提供登录注册、空间与成员、Milkdown 编辑、版本、评论、搜索与账号设置页面。P2（Yjs 实时协作、公开分享、操作审计、树形目录）已实现。**产品范围与优先级以 [`prd.md`](prd.md) 为准，接口路径、字段与错误码以 [`api.md`](api.md) 为准**；源码是最终事实来源。
 
 ## 目录
 
@@ -22,7 +22,7 @@
 
 ### 目标
 
-1. **类语雀的核心体验**：空间 → 文档 → 历史版本，Markdown 所见即所得，权限按空间粒度控制。v1 文档在空间内平铺，目录树排入 P2。
+1. **类语雀的核心体验**：空间 → 文档 → 历史版本，Markdown 所见即所得，权限按空间粒度控制；P2 已支持树形目录与拖拽排序。
 2. **多人协作可用**：同一文档多人编辑不互相覆盖（乐观锁 + 版本快照）。冲突按契约返回 409，并携带服务端最新版本号，由前端提示刷新或合并。
 3. **面向新人的工程样板**：目录边界清晰、注释中文、文档与代码同步，Rust 初学者能读懂并上手修改。
 4. **部署简单**：一个二进制 + 一个数据库即可运行；本地可用 Docker 或 SQLite 零依赖启动。
@@ -33,9 +33,7 @@
 
 | 非目标 | 原因 / 后续安排 |
 | --- | --- |
-| 实时协同编辑（CRDT / OT） | 复杂度高，P2 再评估；当前用乐观锁保证不丢数据 |
 | 非 Markdown 的富文本 / 块存储 | v1 统一 Markdown（`documents.format = markdown`） |
-| 树形目录 | v1 空间内平铺，P2 启用 `documents.parent_id` |
 | 私有化部署、多租户管理后台 | PRD §3.4 明确 v1 不做 |
 | 第三方账号登录（GitHub 等）、Webhook | PRD §3.4 明确 v1 不做 |
 | AI 辅助写作、文档翻译 | PRD §3.4 明确 v1 不做 |
@@ -71,10 +69,10 @@
 | 全文搜索 | 标题 + 正文，高亮片段 | P1 | ✅ 已实现 |
 | 回收站界面 | 空间级回收站列表与还原操作 | P1 | ✅ 已实现 |
 | 限流 | 登录 / 注册防爆破 | P1 | ✅ 内存限流 |
-| 实时协作 | Yjs 协同编辑与在线状态感知 | P2 | 待排期（乐观锁 + 手动刷新降级方案已可用） |
-| 公开分享 | 文档 / 空间只读公开链接 | P2 | 待排期 |
-| 操作审计 | 删除、回滚、成员变更留痕 | P2 | 待排期 |
-| 树形目录 | `documents.parent_id` 自关联与拖拽排序 | P2 | 字段与接口预留，界面待排期 |
+| 实时协作 | Yjs 协同编辑与在线状态感知 | P2 | ✅ WebSocket + awareness；Milkdown 富文本视图融合待后续 |
+| 公开分享 | 文档 / 空间只读公开链接 | P2 | ✅ 已实现 |
+| 操作审计 | 删除、回滚、成员变更留痕 | P2 | ✅ 已实现 |
+| 树形目录 | `documents.parent_id` 自关联与拖拽排序 | P2 | ✅ 已实现 |
 
 ## 系统总览
 
@@ -178,7 +176,7 @@ apps/server/src/
 │   └── health.rs
 ├── service/         # 认证、空间、文档、版本、评论、媒体、搜索用例
 ├── repository/      # 可复用查询（按模块逐步下沉）
-└── entities/        # 9 张表的 SeaORM 实体
+└── entities/        # 11 张表的 SeaORM 实体
 ```
 
 新增模块时在 `routes/mod.rs` 的 `api_router()` 中挂载，并保持 `routes → service → repository → entities` 的依赖方向。
@@ -413,8 +411,13 @@ erDiagram
     documents ||--o{ document_versions : "拥有版本"
     users ||--o{ comments : "发表"
     users ||--o{ media : "上传"
+    users ||--o{ share_links : "创建分享"
+    users ||--o{ audit_logs : "触发审计"
     documents ||--o{ comments : "拥有评论"
     documents ||--o{ media : "关联媒体"
+    documents ||--o{ share_links : "分享"
+    spaces ||--o{ share_links : "分享"
+    spaces ||--o{ audit_logs : "记录审计"
 
     users {
         bigint id PK
@@ -472,6 +475,7 @@ erDiagram
         timestamptz created_at
         timestamptz updated_at
         timestamptz deleted_at "nullable, 软删除"
+        bigint sort_order "同级排序"
     }
     document_versions {
         bigint id PK
@@ -506,6 +510,24 @@ erDiagram
         varchar mime
         timestamptz created_at
     }
+    share_links {
+        bigint id PK
+        varchar token UK
+        bigint doc_id FK "nullable"
+        bigint space_id FK "nullable"
+        bigint created_by FK
+        timestamptz created_at
+    }
+    audit_logs {
+        bigint id PK
+        bigint space_id FK
+        bigint actor_id FK
+        varchar action
+        varchar target_type
+        bigint target_id "nullable"
+        text details "nullable JSON"
+        timestamptz created_at
+    }
 ```
 
 ### 通用约定
@@ -516,7 +538,7 @@ erDiagram
 - **字符串长度**：邮箱 255、昵称 32、标题 255、角色 16、`token_hash` 64。业务层还需做二次校验，不依赖数据库长度约束。
 - **软删除**：仅 `documents.deleted_at`；非空即进入回收站，保留 30 天。其余表物理删除（外键 `ON DELETE CASCADE` 或 `RESTRICT` 视业务而定）。
 
-> **P2 预留**：公开分享、操作审计没有新增表，接口与字段仍按 [`api.md`](api.md) §12 预留；树形目录使用 `documents.parent_id`。文档正文当前按 `documents.content` 全量 Markdown 存储，[`api.md`](api.md) §12 仍把「全量 vs 分块」列为待定项，若改为分块存储需同步调整迁移与 `PATCH ops` 的偏移语义。
+> **P2 已建表**：公开分享使用 `share_links`，操作审计使用 `audit_logs`；树形目录使用 `documents.parent_id` 与 `sort_order`。文档正文当前按 `documents.content` 全量 Markdown 存储，[`api.md`](api.md) §12 仍把「全量 vs 分块」列为待定项，若改为分块存储需同步调整迁移与 `PATCH ops` 的偏移语义。
 
 ### 表说明
 
@@ -598,6 +620,7 @@ erDiagram
 | `created_by` / `updated_by` | bigint | NOT NULL, FK → users.id | 创建者 / 最后更新者 |
 | `created_at` / `updated_at` | timestamptz | NOT NULL | 时间戳 |
 | `deleted_at` | timestamptz | NULL | 软删除；非空即在回收站，保留 30 天 |
+| `sort_order` | bigint | NOT NULL, DEFAULT 0 | 同一父节点下的排序值 |
 
 索引：
 
@@ -650,6 +673,33 @@ erDiagram
 | `created_at` | timestamptz | NOT NULL | 上传时间 |
 
 索引：`idx_media_owner_id`、`idx_media_doc_id`。文件本体保存在 `APP_MEDIA_DIR`，数据库只存元数据。
+
+#### 10. `share_links` — 公开分享链接（P2）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `id` | bigint | PK | 雪花 ID |
+| `token` | varchar(64) | NOT NULL, UNIQUE | 不可猜测的公开 token |
+| `doc_id` | bigint | NULL, FK → documents.id, ON DELETE CASCADE | 文档分享 |
+| `space_id` | bigint | NULL, FK → spaces.id, ON DELETE CASCADE | 空间分享 |
+| `created_by` | bigint | NOT NULL, FK → users.id | 创建者 |
+| `created_at` | timestamptz | NOT NULL | 创建时间 |
+
+索引：`idx_share_links_doc_id`、`idx_share_links_space_id`。`doc_id` 与 `space_id` 二选一，公开接口只读。
+
+#### 11. `audit_logs` — 操作审计（P2）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `id` | bigint | PK | 雪花 ID |
+| `space_id` | bigint | NOT NULL, FK → spaces.id, ON DELETE CASCADE | 所属空间 |
+| `actor_id` | bigint | NOT NULL, FK → users.id | 操作者 |
+| `action` | varchar(64) | NOT NULL | 动作，如 `version.rollback` |
+| `target_type` / `target_id` | varchar(32) / bigint | NOT NULL / NULL | 目标资源 |
+| `details` | text | NULL | JSON 上下文 |
+| `created_at` | timestamptz | NOT NULL | 时间 |
+
+索引：`idx_audit_logs_space_created (space_id, created_at)`。仅 OWNER / ADMIN 可查询。
 
 ## 多数据库策略
 
@@ -876,7 +926,7 @@ flowchart LR
 
 - [x] Rust virtual workspace、pnpm workspace monorepo 骨架
 - [x] 配置加载、多数据库连接池、迁移执行、统一错误模型、日志、请求 ID、超时、CORS、健康检查
-- [x] 9 张表迁移 + SeaORM 实体
+- [x] 11 张表迁移 + SeaORM 实体
 - [x] 三种数据库方言兼容（MySQL 部分唯一索引用生成列替代）
 - [x] 认证：注册、登录、TOTP 登录挑战、刷新令牌轮换、登出、改密码、个人资料
 - [x] 空间：CRUD、成员管理、角色判定、平铺文档列表
@@ -899,10 +949,10 @@ flowchart LR
 
 ### P2：协作与规模化（PRD §3.3）
 
-- [ ] 实时协作（Yjs；当前按 PRD 允许的「乐观锁 + 手动刷新」降级方案运行）
-- [ ] 公开分享（文档 / 空间只读链接）
-- [ ] 操作审计（删除、回滚、成员变更）
-- [ ] 树形目录（`parent_id` 启用，拖拽排序）
+- [x] 实时协作（Yjs WebSocket + awareness + 30 秒回写；Milkdown 富文本视图融合待后续）
+- [x] 公开分享（文档 / 空间只读链接）
+- [x] 操作审计（删除、回滚、成员变更）
+- [x] 树形目录（`parent_id` 启用，拖拽排序）
 - [ ] 工程增强：可观测性（Prometheus / OpenTelemetry）、多实例部署、导入导出
 
 ## 术语表

@@ -1,6 +1,6 @@
 # 前后端接口文档
 
-**版本**：v0\.1（设计稿）　**日期**：2026\-09\-16　**项目**：KnowledgeBase / Firmament（类语雀文档协作平台）**状态**：v0.1 契约；P0/P1 接口已由 Rust 后端实现并通过集成测试，P2（WebSocket、公开分享、操作审计、树形目录界面）待排期。实现过程中如有变更需同步修订本文档。**输入**：[项目总览](https://dcnj5nferhi3.feishu.cn/wiki/VOT5wyPwhixkJykVPnYcSVkJnKc)、前端排期（阶段二提及的 `/documents/:id/content`、`/spaces/*`、`/spaces/:id/members` 等路径）。
+**版本**：v0\.1（设计稿）　**日期**：2026\-09\-16　**项目**：KnowledgeBase / Firmament（类语雀文档协作平台）**状态**：v0.1 契约；P0/P1 接口已由 Rust 后端实现并通过集成测试，P2（Yjs 实时协作、公开分享、操作审计、树形目录）已实现。实现过程中如有变更需同步修订本文档。**输入**：[项目总览](https://dcnj5nferhi3.feishu.cn/wiki/VOT5wyPwhixkJykVPnYcSVkJnKc)、前端排期（阶段二提及的 `/documents/:id/content`、`/spaces/*`、`/spaces/:id/members` 等路径）。
 
 ## 1\. 概述
 
@@ -165,7 +165,7 @@
 |GET|`/api/v1/spaces/{id}/documents`|空间成员|query `parent_id?`、`keyword?`、`page`、`page_size`|PageResult of `DocumentMeta`|
 |POST|`/api/v1/spaces/{id}/documents`|EDITOR 及以上|body `{ title, parent_id?, format: "markdown" }`|`DocumentMeta`|
 |GET|`/api/v1/documents/{id}`|空间成员|path `id`|`DocumentMeta`|
-|PATCH|`/api/v1/documents/{id}`|EDITOR 及以上|body `{ title?, parent_id? }`|`DocumentMeta`（重名返回 409）|
+|PATCH|`/api/v1/documents/{id}`|EDITOR 及以上|body `{ title?, parent_id?, sort_order? }`|`DocumentMeta`（重名返回 409）|
 |DELETE|`/api/v1/documents/{id}`|EDITOR 及以上|path `id`|`204`（进入回收站，见 §5\.4）|
 
 **DocumentMeta**
@@ -178,6 +178,7 @@
 |`title`|string|
 |`format`|`markdown`|
 |`revision`|number（内容版本号，每次内容变更 \+1）|
+|`sort_order`|number（同一父节点下的排序值，越小越靠前）|
 |`created_by` / `updated_by`|`UserBrief`|
 |`created_at` / `updated_at`|string|
 
@@ -223,7 +224,7 @@
 
 ### 5\.3 文档树/移动
 
-v1 文档在空间内平铺；`parent_id` 字段保留给 v2 树形目录。移动文档使用 `PATCH /documents/{id}` 修改 `parent_id`（v2 生效）。
+P2 已启用 `parent_id` 树形目录：`GET /spaces/{id}/documents` 返回平铺列表（含 `parent_id` 与 `sort_order`），前端按父节点组装树；移动文档使用 `PATCH /documents/{id}` 修改 `parent_id`，同级排序使用 `sort_order`。服务端拒绝把文档移动到自己的后代下（400）。
 
 ### 5\.4 回收站（P1）
 
@@ -310,9 +311,9 @@ v1 文档在空间内平铺；`parent_id` 字段保留给 v2 树形目录。移�
 
 - 票据：`POST /api/v1/ws/ticket` body `{ doc_id }` → `{ ticket, expires_in: 30 }`，30 秒内有效，仅可使用一次。
 
-- 协议：y\-websocket 兼容（room = 文档 ID），服务端持久化 Y\.doc 更新并定期快照到 Markdown。
+- 协议：y\-websocket 兼容（room = `documents/{id}`），Y.Text 名为 `markdown`；服务端广播 Yjs 更新与 awareness（在线状态），每 30 秒把文本回写为一个协作版本。
 
-- 权限：连接建立时校验票据与空间角色，EDITOR 及以上才可写入；断线重连由客户端增量同步。
+- 权限：连接建立时校验票据与空间角色，EDITOR 及以上才可加入；VIEWER 只能通过 REST 读取。
 
 ## 11\. 数据模型与枚举汇总（TypeScript）
 
@@ -336,12 +337,29 @@ interface Space {
 interface DocumentMeta {
   id: string; space_id: string; parent_id: string | null;
   title: string; format: 'markdown'; revision: number;
+  sort_order: number;
   created_by: UserBrief; updated_by: UserBrief;
   created_at: string; updated_at: string;
 }
 
 interface DocumentContent extends DocumentMeta {
   content: string;
+}
+
+interface ShareLink {
+  token: string;
+  url: string;
+  resource_type: 'document' | 'space';
+  resource_id: string;
+  created_at: string;
+}
+
+interface AuditLog {
+  id: string; space_id: string;
+  actor: UserBrief;
+  action: string; target_type: string; target_id: string | null;
+  details: Record<string, unknown> | null;
+  created_at: string;
 }
 
 ```
@@ -358,4 +376,28 @@ interface DocumentContent extends DocumentMeta {
 
 5. **邮箱验证与找回密码**：是否 v1 必须（需要邮件服务）。
 
-6. **文档树形目录、公开分享、操作审计**：均排入 v2，接口字段已预留。
+6. **文档树形目录、公开分享、操作审计**：P2 已实现，见 §13；后续可扩展分享有效期、审计导出与树形排序策略。
+
+## 13\. 公开分享与操作审计（P2）
+
+### 13\.1 公开分享
+
+|方法|路径|权限|请求/参数|响应|
+|---|---|---|---|---|
+|POST|`/api/v1/documents/{id}/share`|EDITOR 及以上|path `id`|`ShareLink`（已存在则复用）|
+|DELETE|`/api/v1/documents/{id}/share`|EDITOR 及以上|path `id`|`204`（撤销文档分享）|
+|POST|`/api/v1/spaces/{id}/share`|OWNER/ADMIN|path `id`|`ShareLink`（已存在则复用）|
+|DELETE|`/api/v1/spaces/{id}/share`|OWNER/ADMIN|path `id`|`204`（撤销空间分享）|
+|GET|`/api/v1/public/documents/{token}`|公开|path `token`|`{ document: DocumentMeta, content: DocumentContent }`|
+|GET|`/api/v1/public/spaces/{token}`|公开|path `token`|`{ space: Space, documents: DocumentMeta[] }`|
+|GET|`/api/v1/public/spaces/{token}/documents/{doc_id}`|公开|path|`{ document, content }`|
+
+`ShareLink`：`{ token, url, resource_type: "document" | "space", resource_id, created_at }`。前端分享页地址为 `/share/d/{token}` 与 `/share/s/{token}`；公开接口只读，撤销后返回 404。
+
+### 13\.2 操作审计
+
+|方法|路径|权限|请求/参数|响应|
+|---|---|---|---|---|
+|GET|`/api/v1/spaces/{id}/audit`|OWNER/ADMIN|query `page`、`page_size`|PageResult of `AuditLog`|
+
+`AuditLog`：`{ id, space_id, actor: UserBrief, action, target_type, target_id, details, created_at }`。记录的动作包括 `document.delete`、`document.restore`、`version.rollback`、`member.add`、`member.update`、`member.remove`、`space.update`、`share.create`、`share.revoke`。

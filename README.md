@@ -5,11 +5,11 @@
 [![CI](https://github.com/TUST-Open-Source-Club/knowledgebase/actions/workflows/ci.yml/badge.svg)](https://github.com/TUST-Open-Source-Club/knowledgebase/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
-> **当前阶段**：P0/P1 已实现（认证、用户、空间、文档与版本、评论、媒体、搜索、回收站），前端提供登录注册、空间与成员管理、Milkdown 文档编辑、版本历史、评论、搜索和账号安全设置；P2（实时协作、公开分享、操作审计、树形目录界面）待排期。产品范围与优先级以 [`docs/prd.md`](docs/prd.md) 为准，接口契约以 [`docs/api.md`](docs/api.md) 为准。
+> **当前阶段**：P0/P1/P2 已实现（认证、用户、空间、文档与版本、评论、媒体、搜索、回收站、实时协作、分享、审计、树形目录），前端提供登录注册、空间与成员管理、Milkdown 文档编辑、版本历史、评论、搜索和账号安全设置；P2（Yjs 实时协作、公开分享、操作审计、树形目录）已实现。产品范围与优先级以 [`docs/prd.md`](docs/prd.md) 为准，接口契约以 [`docs/api.md`](docs/api.md) 为准。
 
 ## 项目目标
 
-- **类语雀的核心闭环**：空间 → 文档 → 历史版本，权限按空间粒度控制；v1 文档在空间内平铺，目录树为 P2。
+- **类语雀的核心闭环**：空间 → 文档 → 历史版本，权限按空间粒度控制；支持树形目录、拖拽排序、实时协作与公开分享。
 - **多人协作不丢数据**：乐观锁（`documents.revision`）+ 每次保存生成版本快照，冲突返回 409 并给出服务端最新版本号。
 - **对新人友好的工程样板**：目录边界清晰、中文注释、文档与代码同步，Rust 初学者也能参与。
 - **本地零门槛**：Docker 一键起数据库，或直接用 SQLite 单文件运行。
@@ -28,7 +28,7 @@
 | 软删除 / 回收站与还原 | P0 / P1 | ✅ 已实现 |
 | 评论、全文搜索 | P1 | ✅ 前后端已实现 |
 | 媒体附件（≤ 20MB，图片 / 视频 / 文件白名单） | P1 | ✅ 已实现（编辑器上传入口） |
-| 实时协作、公开分享、操作审计、树形目录 | P2 | 待排期 |
+| 实时协作、公开分享、操作审计、树形目录 | P2 | ✅ 已实现 |
 | 健康检查 `/healthz`、`/readyz` | P0 | ✅ 已实现 |
 
 完整能力矩阵与演进路线见 [`docs/architecture.md`](docs/architecture.md)。
@@ -49,7 +49,7 @@ flowchart LR
 
 - 前端 `apps/web`：Nuxt 4 渲染层 + Clean Architecture 四层业务内核，Markdown 编辑器使用 Milkdown。
 - 后端 `apps/server`：Axum HTTP 层 + SeaORM 数据访问，统一错误模型与中间件。
-- 迁移 `crates/migration`：SeaORM 迁移，9 张表，独立二进制执行。
+- 迁移 `crates/migration`：SeaORM 迁移，11 张表，独立二进制执行。
 - 同一份后端代码通过 `DATABASE_URL` 支持 PostgreSQL / MySQL / SQLite。
 
 ## 技术栈
@@ -64,7 +64,7 @@ flowchart LR
 | 数据库 | PostgreSQL 17 / MySQL 8.4 / SQLite | — |
 | 前端框架 | [Nuxt](https://nuxt.com) 4 + Vue 3 | 4.4 / 3.5 |
 | Markdown 编辑器 | [Milkdown](https://milkdown.dev) | 7.22 |
-| 实时协作（P2） | [Yjs](https://yjs.dev) / y-websocket | 规划中 |
+| 实时协作（P2） | [Yjs](https://yjs.dev) / y-websocket | 7.22 / 2.x |
 | 语言（前端） | TypeScript | 6.0 |
 | UI | Nuxt UI 4 + Tailwind CSS 4 + Pinia | — |
 | 包管理（前端） | pnpm workspace | ≥ 11 |
@@ -89,7 +89,7 @@ tustosc-knowledgebase/
 │   │       ├── state.rs        # AppState
 │   │       ├── telemetry.rs    # tracing 初始化
 │   │       ├── routes/         # HTTP 入口（health 已实现）
-│   │       └── entities/       # SeaORM 实体（9 张表）
+│   │       └── entities/       # SeaORM 实体（11 张表）
 │   └── web/                    # Nuxt 4 前端（knowledgebase-web）
 │       ├── app/                # 页面、组件、布局、composable
 │       ├── domain/ · application/ · interface-adapters/ · infrastructure/
@@ -225,7 +225,7 @@ pnpm --filter knowledgebase-web dev
 
 - **P0（已完成）**：认证闭环、空间与成员、文档 CRUD + 乐观锁、历史版本与回滚、Milkdown 编辑器与自动保存。
 - **P1（已完成主体）**：评论、媒体附件、全文搜索、回收站界面、离线草稿恢复与限流；版本保留策略待补。
-- **P2（待排期）**：实时协作、公开分享、操作审计、树形目录界面；实时协作当前按 PRD 允许的「乐观锁 + 手动刷新」降级方案运行。
+- **P2（已完成）**：Yjs 实时协作与在线状态、公开只读分享、操作审计、树形目录与拖拽排序。
 
 详见 [`docs/architecture.md#演进路线图`](docs/architecture.md#演进路线图)。
 
