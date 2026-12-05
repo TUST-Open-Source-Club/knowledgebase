@@ -8,15 +8,27 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart", "ws"] }
+aes-gcm = "0.10"
+argon2 = "0.5"
+base32 = "0.5"
+base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
+hex = "0.4"
+hmac = "0.12"
+jsonwebtoken = "9"
+mime_guess = "2"
+rand = "0.8"
 knowledgebase-migration = { path = "../../crates/migration" }
 sea-orm = { workspace = true }
+sha1 = "0.10"
+sha2 = "0.10"
+similar = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { workspace = true, features = ["signal"] }
+tokio = { workspace = true, features = ["signal", "fs", "io-util"] }
 tower-http = { version = "0.6", features = [
     "cors",
     "request-id",
@@ -25,6 +37,7 @@ tower-http = { version = "0.6", features = [
 ] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+urlencoding = "2"
 
 [dev-dependencies]
 http-body-util = "0.1"

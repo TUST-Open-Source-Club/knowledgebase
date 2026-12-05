@@ -4,13 +4,20 @@
 //! 业务模块（认证、空间、文档、版本）按 `docs/architecture.md` 的路线图逐步补齐。
 
 pub mod app;
+pub mod auth;
 pub mod config;
+pub mod crypto;
 pub mod db;
+pub mod dto;
 pub mod entities;
 pub mod error;
+pub mod ids;
+pub mod repository;
 pub mod routes;
+pub mod service;
 pub mod state;
 pub mod telemetry;
+pub mod validation;
 
 use anyhow::Context;
 
