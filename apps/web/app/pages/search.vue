@@ -2,14 +2,20 @@
   import { ApiError } from '@infrastructure/http/client';
   import { searchApi } from '@infrastructure/http/api';
   import type { SearchHit } from '~/types/api';
+  definePageMeta({ layout: 'app' });
 
-  useHead({ title: '搜索 · 开源协会知识库' });
-  const q = ref('');
+  useHead({ title: '全文搜索' });
+  const route = useRoute();
+  const q = ref(typeof route.query.q === 'string' ? route.query.q : '');
   const results = ref<SearchHit[]>([]);
   const total = ref(0);
   const searched = ref(false);
   const loading = ref(false);
   const error = ref('');
+
+  onMounted(() => {
+    if (q.value.trim()) void run();
+  });
 
   async function run() {
     if (!q.value.trim()) return;
@@ -29,139 +35,145 @@
 </script>
 
 <template>
-  <section class="search-page">
-    <p class="breadcrumb"><NuxtLink to="/spaces">知识空间</NuxtLink> / 搜索</p>
-    <h1>搜索文档</h1>
-    <p class="subtitle">按标题与正文搜索你有权限访问的文档。</p>
+  <section class="app-page search-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Search</p>
+        <h1 class="page-title">全文搜索</h1>
+        <p class="page-sub">按标题与正文搜索你有权限访问的文档。</p>
+      </div>
+    </header>
 
-    <form class="search-box" @submit.prevent="run">
+    <form class="search-box panel" @submit.prevent="run">
+      <span class="search-icon">⌕</span>
       <input v-model="q" maxlength="100" placeholder="输入关键词，例如：部署、Milkdown、学期总结" />
-      <button type="submit" :disabled="loading">{{ loading ? '搜索中…' : '搜索' }}</button>
+      <button class="btn btn-primary" type="submit" :disabled="loading">
+        {{ loading ? '搜索中…' : '搜索' }}
+      </button>
     </form>
 
     <p v-if="error" class="alert">{{ error }}</p>
-    <p v-if="searched && !loading" class="result-count">找到 {{ total }} 篇文档</p>
+    <p v-if="searched && !loading" class="result-count">
+      找到 <strong>{{ total }}</strong> 篇文档
+    </p>
 
     <ul class="results">
       <li v-for="hit in results" :key="hit.doc_id">
         <NuxtLink :to="`/documents/${hit.doc_id}`">
-          <strong>{{ hit.doc_title }}</strong>
-          <!-- eslint-disable-next-line vue/no-v-html -->
-          <span class="snippet" v-html="hit.snippet" />
-          <small>{{ new Date(hit.updated_at).toLocaleString() }}</small>
+          <span class="result-icon">▤</span>
+          <span class="result-body">
+            <strong>{{ hit.doc_title }}</strong>
+            <!-- eslint-disable-next-line vue/no-v-html -->
+            <span class="snippet" v-html="hit.snippet" />
+            <small>{{ new Date(hit.updated_at).toLocaleString() }}</small>
+          </span>
+          <span class="result-arrow">→</span>
         </NuxtLink>
       </li>
     </ul>
-    <p v-if="searched && results.length === 0" class="empty">没有匹配的文档。</p>
+    <div v-if="searched && results.length === 0" class="empty-state">
+      <strong>没有匹配的文档</strong>
+      <span>换个关键词试试，或检查是否有空间访问权限。</span>
+    </div>
   </section>
 </template>
 
 <style scoped>
   .search-page {
     max-width: 54rem;
-    padding: 2.5rem 1.5rem 5rem;
-    margin: 0 auto;
-  }
-  .breadcrumb {
-    margin: 0 0 1rem;
-    color: #9ca3af;
-    font-size: 0.85rem;
-  }
-  .breadcrumb a {
-    color: #6b7280;
-    text-decoration: none;
-  }
-  h1 {
-    margin: 0;
-    font-size: clamp(2rem, 4vw, 2.8rem);
-    letter-spacing: -0.05em;
-  }
-  .subtitle {
-    margin: 0.5rem 0 1.5rem;
-    color: #6b7280;
   }
   .search-box {
     display: flex;
-    gap: 0.6rem;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.45rem 0.45rem 0.9rem;
+    margin-bottom: 1.2rem;
+  }
+  .search-icon {
+    color: #b0b3ba;
+    font-size: 1rem;
   }
   .search-box input {
+    min-width: 0;
     flex: 1;
-    padding: 0.85rem 1rem;
-    border: 1px solid #e5e7eb;
-    border-radius: 0.8rem;
+    padding: 0.55rem 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
     font: inherit;
+    font-size: 0.9rem;
     outline: none;
   }
-  .search-box input:focus {
-    border-color: #e86f4f;
-    box-shadow: 0 0 0 3px rgb(232 111 79 / 12%);
-  }
-  .search-box button {
-    padding: 0.85rem 1.1rem;
-    border: 0;
-    border-radius: 0.8rem;
-    background: #171b25;
-    color: #fff;
-    font: inherit;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .alert {
-    padding: 0.8rem 1rem;
-    border-radius: 0.8rem;
-    background: #fff1ec;
-    color: #b43c1f;
+  .search-box .btn {
+    padding: 0.6rem 1rem;
   }
   .result-count {
-    color: #6b7280;
-    font-size: 0.85rem;
+    color: var(--muted-ink);
+    font-size: 0.78rem;
+  }
+  .result-count strong {
+    color: var(--ink);
   }
   .results {
     display: grid;
-    gap: 0.7rem;
+    gap: 0.5rem;
     padding: 0;
-    margin: 1rem 0 0;
+    margin: 0.8rem 0 0;
     list-style: none;
   }
   .results a {
-    display: block;
-    padding: 1rem 1.1rem;
-    border: 1px solid rgb(23 27 37 / 8%);
-    border-radius: 0.9rem;
-    background: #fff;
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    padding: 1rem 1.05rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface);
     color: inherit;
     text-decoration: none;
+    transition: 0.15s ease;
   }
   .results a:hover {
-    border-color: #f3c3b5;
+    transform: translateY(-1px);
+    border-color: var(--line-strong);
+    box-shadow: var(--shadow-sm);
   }
-  .results strong {
-    display: block;
-    margin-bottom: 0.35rem;
+  .result-icon {
+    display: grid;
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+    place-items: center;
+    border-radius: 9px;
+    background: #f4f2ee;
+    color: #9b9fa7;
+    font-size: 0.8rem;
+  }
+  .result-body {
+    display: grid;
+    min-width: 0;
+    flex: 1;
+    gap: 0.25rem;
+  }
+  .result-body strong {
+    font-size: 0.88rem;
   }
   .snippet {
-    display: block;
-    color: #4b5563;
-    font-size: 0.85rem;
-    line-height: 1.7;
+    color: var(--muted-ink);
+    font-size: 0.78rem;
+    line-height: 1.6;
   }
   .snippet :deep(mark) {
     padding: 0 0.15rem;
-    border-radius: 0.2rem;
+    border-radius: 3px;
     background: #fde68a;
     color: #78350f;
   }
-  .results small {
-    display: block;
-    margin-top: 0.45rem;
-    color: #9ca3af;
-    font-size: 0.7rem;
+  .result-body small {
+    color: #a8acb4;
+    font-size: 0.64rem;
   }
-  .empty {
-    padding: 1.5rem;
-    border: 1px dashed #d1d5db;
-    border-radius: 0.9rem;
-    color: #6b7280;
-    text-align: center;
+  .result-arrow {
+    color: #c0c2c8;
   }
 </style>

@@ -1,13 +1,14 @@
 <script setup lang="ts">
   import { ApiError, apiOrigin } from '@infrastructure/http/client';
-  import { commentApi, documentApi, mediaApi } from '@infrastructure/http/api';
+  import { commentApi, documentApi, mediaApi, spaceApi } from '@infrastructure/http/api';
   import type { Comment, DocumentContent, DocumentMeta, VersionMeta } from '~/types/api';
+  definePageMeta({ layout: 'app' });
 
-  useHead({ title: '文档 · 开源协会知识库' });
   const route = useRoute();
   const docId = computed(() => String(route.params.id));
 
   const meta = ref<DocumentMeta | null>(null);
+  useHead(() => ({ title: meta.value?.title || '文档' }));
   const content = ref('');
   const savedContent = ref('');
   const revision = ref(0);
@@ -19,6 +20,7 @@
   const conflict = ref<number | null>(null);
   const loading = ref(true);
   const titleDraft = ref('');
+  const spaceRole = ref('');
 
   const versions = ref<VersionMeta[]>([]);
   const preview = ref<DocumentContent | null>(null);
@@ -28,10 +30,11 @@
   const anchorStart = ref(0);
   const anchorEnd = ref(1);
   const commentError = ref('');
-  const showCollab = ref(false);
   const shareUrl = ref('');
   const shareBusy = ref(false);
   const auth = useAuthStore();
+  const sidebarDocs = useState<DocumentMeta[]>('sidebar-docs', () => []);
+  const sidebarSpaceId = useState<string>('sidebar-space-id', () => '');
   const draftAvailable = ref(false);
   const draftContent = ref('');
   const draftKey = computed(() => `kb.draft.${docId.value}`);
@@ -50,6 +53,17 @@
       ]);
       meta.value = metaResult;
       titleDraft.value = metaResult.title;
+      sidebarSpaceId.value = metaResult.space_id;
+      try {
+        const [docs, space] = await Promise.all([
+          spaceApi.documents(metaResult.space_id, 1, 200),
+          spaceApi.get(metaResult.space_id),
+        ]);
+        sidebarDocs.value = docs.items;
+        spaceRole.value = space.my_role;
+      } catch {
+        sidebarDocs.value = [];
+      }
       content.value = contentResult.content;
       savedContent.value = contentResult.content;
       revision.value = contentResult.revision;
@@ -118,25 +132,26 @@
     draftAvailable.value = false;
   }
 
-  async function saveNow() {
-    if (!dirty.value || saving.value) return;
+  async function saveNow(manual = true) {
+    if (saving.value || (!dirty.value && !manual)) return;
     saving.value = true;
-    status.value = '保存中…';
+    status.value = manual ? '保存中…' : '自动保存中…';
     error.value = '';
     try {
       const result = await documentApi.patchContent(
         docId.value,
         revision.value,
         content.value,
-        savedContent.value
+        savedContent.value,
+        manual
       );
       revision.value = result.revision;
       savedContent.value = content.value;
       dirty.value = false;
       conflict.value = null;
       clearDraft();
-      status.value = `已保存 · v${result.revision}`;
-      await loadVersions();
+      status.value = manual ? '已保存版本' : '已自动保存';
+      if (manual) await loadVersions();
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === 'CONFLICT') {
         const latest = Number(cause.details?.revision ?? revision.value);
@@ -202,20 +217,6 @@
     }
   }
 
-  async function saveCollab(value: string) {
-    try {
-      const saved = await documentApi.putContent(docId.value, value);
-      content.value = value;
-      savedContent.value = value;
-      revision.value = saved.revision;
-      dirty.value = false;
-      clearDraft();
-      status.value = `协作内容已保存 · v${saved.revision}`;
-    } catch (cause) {
-      error.value = cause instanceof ApiError ? cause.message : '保存协作内容失败';
-    }
-  }
-
   async function renameDocument() {
     if (!meta.value || !titleDraft.value.trim() || titleDraft.value === meta.value.title) return;
     try {
@@ -269,7 +270,12 @@
   }
 
   async function rollback(version: VersionMeta) {
-    if (!window.confirm(`回滚到 v${version.version}？当前内容会保存为一个新版本。`)) return;
+    if (
+      !window.confirm(
+        `回滚到 ${new Date(version.saved_at).toLocaleString()} 的历史内容？当前内容会保存为一个新版本。`
+      )
+    )
+      return;
     try {
       const result = await documentApi.rollback(docId.value, version.version);
       content.value = result.content;
@@ -278,7 +284,7 @@
       dirty.value = false;
       preview.value = null;
       diffText.value = '';
-      status.value = `已回滚 · v${result.revision}`;
+      status.value = '已回滚';
       await loadVersions();
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '回滚失败';
@@ -343,9 +349,13 @@
     }
   }
 
+  watch(docId, () => {
+    void load();
+  });
+
   onMounted(async () => {
     await load();
-    autosaveTimer = setInterval(() => void saveNow(), 3000);
+    autosaveTimer = setInterval(() => void saveNow(false), 5000);
   });
 
   onUnmounted(() => {
@@ -355,13 +365,6 @@
 
 <template>
   <section class="doc-page">
-    <p class="breadcrumb">
-      <NuxtLink to="/spaces">知识空间</NuxtLink>
-      <template v-if="meta">
-        / <NuxtLink :to="`/spaces/${meta.space_id}`">返回空间</NuxtLink></template
-      >
-    </p>
-
     <header class="doc-head">
       <input
         v-model="titleDraft"
@@ -373,13 +376,15 @@
       />
       <div class="head-actions">
         <span class="save-status">{{ status || (dirty ? '有未保存修改' : '已保存') }}</span>
-        <button type="button" class="secondary" @click="showCollab = !showCollab">
-          {{ showCollab ? '关闭协作' : '实时协作' }}
-        </button>
-        <button type="button" class="secondary" :disabled="shareBusy" @click="shareDocument">
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm"
+          :disabled="shareBusy"
+          @click="shareDocument"
+        >
           {{ shareBusy ? '生成中…' : '分享' }}
         </button>
-        <label class="upload" :class="{ disabled: uploading }">
+        <label class="btn btn-secondary btn-sm upload" :class="{ disabled: uploading }">
           {{ uploading ? '上传中…' : '上传图片' }}
           <input
             type="file"
@@ -389,7 +394,7 @@
             @change="uploadMedia($event, 'doc-image')"
           />
         </label>
-        <label class="upload" :class="{ disabled: uploading }">
+        <label class="btn btn-secondary btn-sm upload" :class="{ disabled: uploading }">
           上传附件
           <input
             type="file"
@@ -399,10 +404,17 @@
             @change="uploadMedia($event, 'doc-file')"
           />
         </label>
-        <button type="button" class="primary" :disabled="saving" @click="saveNow">
-          {{ saving ? '保存中…' : '保存' }}
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          :disabled="saving"
+          @click="saveNow(true)"
+        >
+          {{ saving ? '保存中…' : '保存版本' }}
         </button>
-        <button v-if="meta" type="button" class="danger" @click="deleteDocument">删除</button>
+        <button v-if="meta" type="button" class="btn btn-danger btn-sm" @click="deleteDocument">
+          删除
+        </button>
       </div>
     </header>
 
@@ -410,9 +422,6 @@
     <p v-if="shareUrl" class="share-line">
       只读分享链接：<a :href="shareUrl" target="_blank" rel="noreferrer">{{ shareUrl }}</a>
     </p>
-    <ClientOnly v-if="showCollab && meta">
-      <CollabEditor :doc-id="docId" :user-name="auth.user?.name || '匿名成员'" @save="saveCollab" />
-    </ClientOnly>
     <div v-if="draftAvailable" class="draft-banner">
       <span>检测到本地未保存草稿（可能是上次网络中断留下的）。</span>
       <div>
@@ -429,24 +438,27 @@
       <main class="editor-panel">
         <div v-if="loading" class="loading">加载中…</div>
         <ClientOnly v-else>
-          <MarkdownEditor v-model="content" @change="onChange" />
+          <MarkdownEditor
+            :key="docId"
+            v-model="content"
+            :doc-id="docId"
+            :user-name="auth.user?.name || '匿名成员'"
+            @change="onChange"
+          />
         </ClientOnly>
       </main>
 
       <aside class="side">
-        <section class="panel">
-          <div class="panel-head">
-            <h2>版本历史</h2>
-            <span>v{{ revision }}</span>
-          </div>
+        <details class="panel version-panel">
+          <summary>
+            <span>版本历史</span>
+            <small>{{ versions.length }} 个快照 · 点击展开</small>
+          </summary>
           <ul class="version-list">
             <li v-for="version in versions" :key="version.version">
               <div>
-                <strong>v{{ version.version }}</strong>
-                <span
-                  >{{ version.saved_by.name }} ·
-                  {{ new Date(version.saved_at).toLocaleString() }}</span
-                >
+                <strong>{{ new Date(version.saved_at).toLocaleString() }}</strong>
+                <span>{{ version.saved_by.name }}</span>
                 <small v-if="version.note">{{ version.note }}</small>
               </div>
               <div class="version-actions">
@@ -456,12 +468,12 @@
               </div>
             </li>
           </ul>
-          <p v-if="versions.length === 0" class="muted">还没有版本，保存一次后生成。</p>
-        </section>
+          <p v-if="versions.length === 0" class="muted">还没有版本，点击「保存版本」生成快照。</p>
+        </details>
 
         <section v-if="preview" class="panel">
           <div class="panel-head">
-            <h2>v{{ preview.revision }} 内容</h2>
+            <h2>{{ new Date(preview.updated_at).toLocaleString() }}</h2>
             <button type="button" class="text-button" @click="preview = null">关闭</button>
           </div>
           <pre class="preview">{{ preview.content }}</pre>
@@ -473,6 +485,17 @@
             <button type="button" class="text-button" @click="diffText = ''">关闭</button>
           </div>
           <pre class="diff">{{ diffText }}</pre>
+        </section>
+
+        <section class="panel page-permission">
+          <div class="panel-head">
+            <h2>页面权限</h2>
+            <span class="badge">{{ spaceRole || '继承空间' }}</span>
+          </div>
+          <p>此文档继承所属空间角色：EDITOR 及以上可编辑，VIEWER 只读；公开分享链接始终只读。</p>
+          <NuxtLink class="permission-link" :to="`/spaces/${meta?.space_id}#permissions`"
+            >查看空间成员与权限 →</NuxtLink
+          >
         </section>
 
         <section class="panel">
@@ -577,24 +600,15 @@
     color: #6b7280;
     font-size: 0.8rem;
   }
-  .primary,
-  .danger,
   .comment-form button {
     padding: 0.6rem 0.85rem;
     border: 0;
     border-radius: 0.7rem;
+    background: var(--accent);
+    color: #fff;
     font: inherit;
     font-weight: 600;
     cursor: pointer;
-  }
-  .primary {
-    background: #171b25;
-    color: #fff;
-  }
-  .danger {
-    border: 1px solid #fecaca;
-    background: #fff;
-    color: #b91c1c;
   }
   .alert {
     padding: 0.8rem 1rem;

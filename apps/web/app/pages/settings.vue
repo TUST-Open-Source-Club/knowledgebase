@@ -1,20 +1,26 @@
 <script setup lang="ts">
   import { ApiError } from '@infrastructure/http/client';
   import { authApi } from '@infrastructure/http/api';
+  definePageMeta({ layout: 'app' });
 
-  useHead({ title: '账号设置 · 开源协会知识库' });
+  useHead({ title: '账号设置' });
   const auth = useAuthStore();
   const message = ref('');
   const error = ref('');
   const busy = ref(false);
 
-  const name = ref(auth.user?.name ?? '');
-  const avatarUrl = ref(auth.user?.avatar_url ?? '');
+  const name = ref('');
+  const avatarUrl = ref('');
   const oldPassword = ref('');
   const newPassword = ref('');
   const totpSecret = ref('');
   const totpUrl = ref('');
   const totpCode = ref('');
+
+  function fill() {
+    name.value = auth.user?.name ?? '';
+    avatarUrl.value = auth.user?.avatar_url ?? '';
+  }
 
   async function saveProfile() {
     busy.value = true;
@@ -89,78 +95,117 @@
 
   onMounted(async () => {
     await auth.init();
-    name.value = auth.user?.name ?? '';
-    avatarUrl.value = auth.user?.avatar_url ?? '';
+    fill();
   });
 </script>
 
 <template>
-  <section class="settings-page">
-    <p class="breadcrumb"><NuxtLink to="/spaces">知识空间</NuxtLink> / 账号设置</p>
-    <h1>账号设置</h1>
-    <p class="subtitle">{{ auth.user?.email }}</p>
+  <section class="app-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Account</p>
+        <h1 class="page-title">账号设置</h1>
+        <p class="page-sub">{{ auth.user?.email }}</p>
+      </div>
+      <div v-if="auth.user?.is_site_admin" class="head-admin">
+        <NuxtLink class="btn btn-secondary btn-sm" to="/admin/site">系统管理</NuxtLink>
+        <span class="badge badge-green">站点管理员</span>
+      </div>
+    </header>
 
-    <p v-if="message" class="success">{{ message }}</p>
+    <p v-if="message" class="note">{{ message }}</p>
     <p v-if="error" class="alert">{{ error }}</p>
 
-    <div class="grid">
-      <section class="panel">
-        <h2>个人资料</h2>
-        <form @submit.prevent="saveProfile">
-          <label
-            ><span>昵称</span><input v-model="name" maxlength="32" minlength="2" required
+    <div class="settings-grid">
+      <section class="panel panel-pad">
+        <div class="panel-head">
+          <h2>个人资料</h2>
+          <span class="meta">仅自己可见邮箱</span>
+        </div>
+        <form class="settings-form" @submit.prevent="saveProfile">
+          <label class="field"
+            ><span>昵称</span
+            ><input v-model="name" class="input" maxlength="32" minlength="2" required
           /></label>
-          <label
+          <label class="field"
             ><span>头像地址</span
-            ><input v-model="avatarUrl" maxlength="512" placeholder="https://…"
+            ><input v-model="avatarUrl" class="input" maxlength="512" placeholder="https://…"
           /></label>
-          <button type="submit" :disabled="busy">保存资料</button>
+          <button class="btn btn-primary" type="submit" :disabled="busy">保存资料</button>
         </form>
       </section>
 
-      <section class="panel">
-        <h2>修改密码</h2>
-        <form @submit.prevent="changePassword">
-          <label
+      <section class="panel panel-pad">
+        <div class="panel-head">
+          <h2>修改密码</h2>
+          <span class="meta">其他设备会退出</span>
+        </div>
+        <form class="settings-form" @submit.prevent="changePassword">
+          <label class="field"
             ><span>旧密码</span
-            ><input v-model="oldPassword" type="password" autocomplete="current-password" required
+            ><input
+              v-model="oldPassword"
+              class="input"
+              type="password"
+              autocomplete="current-password"
+              required
           /></label>
-          <label
+          <label class="field"
             ><span>新密码</span
             ><input
               v-model="newPassword"
+              class="input"
               type="password"
               autocomplete="new-password"
               minlength="8"
               required
           /></label>
-          <button type="submit" :disabled="busy">修改密码</button>
-          <small>修改后其他设备的登录态会全部失效。</small>
+          <button class="btn btn-primary" type="submit" :disabled="busy">修改密码</button>
         </form>
       </section>
 
-      <section class="panel wide">
-        <h2>两步验证（TOTP）</h2>
-        <p class="status">当前状态：{{ auth.user?.totp_enabled ? '已启用' : '未启用' }}</p>
+      <section class="panel panel-pad wide">
+        <div class="panel-head">
+          <div>
+            <h2>两步验证（TOTP）</h2>
+            <p class="hint">使用认证器 App 生成 6 位验证码。</p>
+          </div>
+          <span class="badge" :class="auth.user?.totp_enabled ? 'badge-green' : 'badge-ink'">
+            {{ auth.user?.totp_enabled ? '已启用' : '未启用' }}
+          </span>
+        </div>
         <template v-if="!auth.user?.totp_enabled">
-          <button type="button" @click="setupTotp">生成密钥</button>
+          <button class="btn btn-secondary" type="button" @click="setupTotp">生成密钥</button>
           <div v-if="totpSecret" class="totp-box">
             <p>
               密钥：<code>{{ totpSecret }}</code>
             </p>
-            <p class="url">{{ totpUrl }}</p>
-            <label
-              ><span>认证器验证码</span><input v-model="totpCode" inputmode="numeric" maxlength="6"
-            /></label>
-            <button type="button" @click="enableTotp">启用两步验证</button>
+            <p class="totp-url">{{ totpUrl }}</p>
+            <div class="inline-form">
+              <input
+                v-model="totpCode"
+                class="input"
+                inputmode="numeric"
+                maxlength="6"
+                placeholder="输入 6 位验证码"
+              />
+              <button class="btn btn-primary" type="button" @click="enableTotp">
+                启用两步验证
+              </button>
+            </div>
           </div>
         </template>
         <template v-else>
-          <label
-            ><span>输入当前验证码以解绑</span
-            ><input v-model="totpCode" inputmode="numeric" maxlength="6"
-          /></label>
-          <button type="button" class="danger" @click="disableTotp">解绑两步验证</button>
+          <div class="inline-form">
+            <input
+              v-model="totpCode"
+              class="input"
+              inputmode="numeric"
+              maxlength="6"
+              placeholder="输入当前验证码"
+            />
+            <button class="btn btn-danger" type="button" @click="disableTotp">解绑两步验证</button>
+          </div>
         </template>
       </section>
     </div>
@@ -168,123 +213,68 @@
 </template>
 
 <style scoped>
-  .settings-page {
-    max-width: 64rem;
-    padding: 2.5rem 1.5rem 5rem;
-    margin: 0 auto;
+  .head-admin {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
   }
-  .breadcrumb {
-    margin: 0 0 1rem;
-    color: #9ca3af;
-    font-size: 0.85rem;
-  }
-  .breadcrumb a {
-    color: #6b7280;
-    text-decoration: none;
-  }
-  h1 {
-    margin: 0;
-    font-size: clamp(2rem, 4vw, 2.8rem);
-    letter-spacing: -0.05em;
-  }
-  .subtitle {
-    margin: 0.5rem 0 1.5rem;
-    color: #6b7280;
-  }
-  .success,
-  .alert {
-    padding: 0.8rem 1rem;
-    border-radius: 0.8rem;
-  }
-  .success {
-    background: #ecfdf5;
-    color: #047857;
-  }
-  .alert {
-    background: #fff1ec;
-    color: #b43c1f;
-  }
-  .grid {
+  .settings-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1rem;
+    align-items: start;
   }
-  .panel {
-    padding: 1.4rem;
-    border: 1px solid rgb(23 27 37 / 8%);
-    border-radius: 1.2rem;
-    background: #fff;
-  }
-  .panel.wide {
+  .wide {
     grid-column: 1 / -1;
   }
-  .panel h2 {
-    margin: 0 0 1rem;
-    font-size: 1.05rem;
-  }
-  form {
+  .settings-form {
     display: grid;
     gap: 0.8rem;
+    margin-top: 1rem;
   }
-  label {
-    display: grid;
-    gap: 0.35rem;
-    color: #374151;
-    font-size: 0.82rem;
-    font-weight: 600;
-  }
-  input {
-    width: 100%;
-    padding: 0.65rem 0.75rem;
-    border: 1px solid #e5e7eb;
-    border-radius: 0.7rem;
-    font: inherit;
-    outline: none;
-  }
-  input:focus {
-    border-color: #e86f4f;
-    box-shadow: 0 0 0 3px rgb(232 111 79 / 12%);
-  }
-  button {
-    justify-self: start;
-    padding: 0.65rem 0.9rem;
-    border: 0;
-    border-radius: 0.7rem;
-    background: #171b25;
-    color: #fff;
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  button:disabled {
-    opacity: 0.5;
-  }
-  button.danger {
-    border: 1px solid #fecaca;
-    background: #fff;
-    color: #b91c1c;
-  }
-  small,
-  .status {
-    color: #9ca3af;
-    font-size: 0.75rem;
+  .hint {
+    margin: 0.35rem 0 0;
+    color: var(--muted-ink);
+    font-size: 0.74rem;
+    line-height: 1.6;
   }
   .totp-box {
     display: grid;
     gap: 0.6rem;
     padding: 1rem;
-    margin-top: 0.8rem;
-    border-radius: 0.8rem;
-    background: #f9fafb;
+    margin-top: 0.9rem;
+    border-radius: var(--radius-md);
+    background: #faf9f6;
+  }
+  .totp-box p {
+    margin: 0;
+    font-size: 0.8rem;
+  }
+  .totp-url {
+    overflow-wrap: anywhere;
+    color: var(--muted-ink);
+    font-size: 0.68rem !important;
   }
   code {
-    padding: 0.15rem 0.3rem;
-    border-radius: 0.3rem;
+    padding: 0.1rem 0.3rem;
+    border-radius: 4px;
     background: #fff;
   }
-  .url {
-    overflow-wrap: anywhere;
-    color: #6b7280;
-    font-size: 0.7rem;
+  .inline-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.8rem;
+  }
+  .inline-form .input {
+    max-width: 14rem;
+  }
+  @media (max-width: 760px) {
+    .settings-grid {
+      grid-template-columns: 1fr;
+    }
+    .wide {
+      grid-column: auto;
+    }
   }
 </style>

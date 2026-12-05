@@ -12,7 +12,7 @@ pnpm dev
 ## 页面入口
 
 - `/` 是产品首页；`/workspace` 会重定向到 `/spaces`。
-- 已实现页面：`/login`、`/register`、`/spaces`、`/spaces/[id]`、`/documents/[id]`、`/search`、`/settings`，以及公开分享页 `/share/d/[token]`、`/share/s/[token]`。
+- 已实现页面：`/login`、`/register`、`/spaces`、`/spaces/[id]`、`/documents/[id]`、`/search`、`/settings`，公开分享页 `/share/d/[token]`、`/share/s/[token]`，以及站点管理员的「系统管理」：`/admin/site`（站点身份）、`/admin/users`（账号管理）。
 - 顶部导航使用 `app/components/CardNav/CardNav.vue`；页面共享 `app/layouts/default.vue` 的品牌壳层。
 - 认证态由 `app/stores/auth.ts` 管理，路由守卫在 `app/middleware/auth.global.ts`；HTTP 调用集中在 `infrastructure/http`。
 - 首页和工作台共享公共品牌壳层，页面署名固定为“天津科技大学开放原子开源协会”。

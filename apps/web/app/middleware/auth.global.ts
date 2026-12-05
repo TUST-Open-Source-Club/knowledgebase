@@ -1,4 +1,11 @@
-const PROTECTED_PREFIXES = ['/spaces', '/documents', '/workspace', '/settings', '/search'];
+const PROTECTED_PREFIXES = [
+  '/spaces',
+  '/documents',
+  '/workspace',
+  '/settings',
+  '/search',
+  '/admin',
+];
 
 export default defineNuxtRouteMiddleware(async (to) => {
   // 令牌保存在浏览器 localStorage，服务端渲染阶段没有登录态；

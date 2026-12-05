@@ -10,7 +10,7 @@ export default defineNuxtConfig({
     },
   },
   devtools: { enabled: false },
-  css: ['~/assets/styles/main.css'],
+  css: ['~/assets/styles/main.css', 'katex/dist/katex.min.css'],
   components: {
     dirs: [{ path: '~/components', extensions: ['.vue'] }],
   },

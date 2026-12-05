@@ -2,17 +2,22 @@
 
 import type {
   AuthResponse,
+  AdminUser,
   AuditLog,
   Comment,
+  CreatedUser,
   DiffResult,
   DocumentContent,
   DocumentMeta,
   MediaMeta,
+  ImportUsersResult,
   PageResult,
   PublicDocument,
   PublicSpace,
+  PublicSpaceSummary,
   SearchHit,
   ShareLink,
+  SiteSettings,
   Space,
   SpaceMember,
   User,
@@ -89,13 +94,23 @@ export const documentApi = {
   remove: (id: string) => apiFetch<undefined>(`/documents/${id}`, { method: 'DELETE' }),
   restore: (id: string) => apiFetch<DocumentMeta>(`/documents/${id}/restore`, { method: 'POST' }),
   content: (id: string) => apiFetch<DocumentContent>(`/documents/${id}/content`),
-  putContent: (id: string, content: string) =>
-    apiFetch<DocumentContent>(`/documents/${id}/content`, { method: 'PUT', body: { content } }),
-  patchContent: (id: string, baseRev: number, content: string, previousContent: string) =>
+  putContent: (id: string, content: string, createVersion = true) =>
+    apiFetch<DocumentContent>(`/documents/${id}/content`, {
+      method: 'PUT',
+      body: { content, create_version: createVersion },
+    }),
+  patchContent: (
+    id: string,
+    baseRev: number,
+    content: string,
+    previousContent: string,
+    createVersion = true
+  ) =>
     apiFetch<{ revision: number }>(`/documents/${id}/content`, {
       method: 'PATCH',
       body: {
         base_rev: baseRev,
+        create_version: createVersion,
         ops: [
           {
             type: 'replace',
@@ -136,11 +151,39 @@ export const commentApi = {
 };
 
 export const shareApi = {
+  publicSpaces: (page = 1, pageSize = 12) =>
+    apiFetch<PageResult<PublicSpaceSummary>>(`/public/spaces?page=${page}&page_size=${pageSize}`, {
+      auth: false,
+    }),
   document: (token: string) =>
     apiFetch<PublicDocument>(`/public/documents/${token}`, { auth: false }),
   space: (token: string) => apiFetch<PublicSpace>(`/public/spaces/${token}`, { auth: false }),
   spaceDocument: (token: string, docId: string) =>
     apiFetch<PublicDocument>(`/public/spaces/${token}/documents/${docId}`, { auth: false }),
+};
+
+export const adminApi = {
+  users: (q = '', page = 1, pageSize = 50) =>
+    apiFetch<PageResult<AdminUser>>(
+      `/admin/users?page=${page}&page_size=${pageSize}${q ? `&q=${encodeURIComponent(q)}` : ''}`
+    ),
+  create: (input: { email: string; name: string; password?: string; is_site_admin?: boolean }) =>
+    apiFetch<CreatedUser>('/admin/users', { method: 'POST', body: input }),
+  update: (id: string, input: { name?: string; is_disabled?: boolean; is_site_admin?: boolean }) =>
+    apiFetch<AdminUser>(`/admin/users/${id}`, { method: 'PATCH', body: input }),
+  resetPassword: (id: string) =>
+    apiFetch<{ password: string }>(`/admin/users/${id}/reset-password`, { method: 'POST' }),
+  importExcel: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return apiFetch<ImportUsersResult>('/admin/users/import', { method: 'POST', body: form });
+  },
+};
+
+export const siteApi = {
+  get: () => apiFetch<SiteSettings>('/site', { auth: false }),
+  update: (input: Partial<Omit<SiteSettings, 'updated_at'>>) =>
+    apiFetch<SiteSettings>('/site', { method: 'PATCH', body: input }),
 };
 
 export const wsApi = {

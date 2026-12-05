@@ -2,14 +2,16 @@
   import { ApiError } from '@infrastructure/http/client';
   import { documentApi, spaceApi, usersApi } from '@infrastructure/http/api';
   import type { AuditLog, DocumentMeta, Space, SpaceMember, UserBrief } from '~/types/api';
+  definePageMeta({ layout: 'app' });
 
-  useHead({ title: '空间 · 开源协会知识库' });
   const route = useRoute();
   const spaceId = computed(() => String(route.params.id));
   const space = ref<Space | null>(null);
+  useHead(() => ({ title: space.value?.name || '空间' }));
   const documents = ref<DocumentMeta[]>([]);
   const members = ref<SpaceMember[]>([]);
   const trash = ref<DocumentMeta[]>([]);
+  const auditLogs = ref<AuditLog[]>([]);
   const error = ref('');
   const loading = ref(true);
   const newTitle = ref('');
@@ -20,7 +22,6 @@
   const selectedUser = ref<UserBrief | null>(null);
   const inviteRole = ref('EDITOR');
   const inviting = ref(false);
-  const auditLogs = ref<AuditLog[]>([]);
   const shareUrl = ref('');
   const shareBusy = ref(false);
   const draggedId = ref<string | null>(null);
@@ -63,9 +64,9 @@
     try {
       const [spaceResult, docResult, memberResult, trashResult] = await Promise.all([
         spaceApi.get(spaceId.value),
-        spaceApi.documents(spaceId.value),
-        spaceApi.members(spaceId.value),
-        spaceApi.trash(spaceId.value),
+        spaceApi.documents(spaceId.value, 1, 100),
+        spaceApi.members(spaceId.value, 1, 100),
+        spaceApi.trash(spaceId.value, 1, 50),
       ]);
       space.value = spaceResult;
       nameDraft.value = spaceResult.name;
@@ -83,49 +84,6 @@
       error.value = cause instanceof ApiError ? cause.message : '加载空间失败';
     } finally {
       loading.value = false;
-    }
-  }
-
-  async function moveDocument(parentId: string | null) {
-    const id = draggedId.value;
-    draggedId.value = null;
-    if (!id || id === parentId) return;
-    try {
-      await documentApi.update(id, { parent_id: parentId ?? '' });
-      await load();
-    } catch (cause) {
-      error.value = cause instanceof ApiError ? cause.message : '移动文档失败';
-    }
-  }
-
-  async function reorderDocument(doc: DocumentMeta, direction: -1 | 1) {
-    const siblings = documents.value
-      .filter((item) => item.parent_id === doc.parent_id)
-      .sort((a, b) => a.sort_order - b.sort_order);
-    const index = siblings.findIndex((item) => item.id === doc.id);
-    const swap = siblings[index + direction];
-    if (!swap) return;
-    try {
-      await Promise.all([
-        documentApi.update(doc.id, { sort_order: swap.sort_order }),
-        documentApi.update(swap.id, { sort_order: doc.sort_order }),
-      ]);
-      await load();
-    } catch (cause) {
-      error.value = cause instanceof ApiError ? cause.message : '排序失败';
-    }
-  }
-
-  async function shareSpace() {
-    shareBusy.value = true;
-    try {
-      const link = await spaceApi.share(spaceId.value);
-      shareUrl.value = `${window.location.origin}/share/s/${link.token}`;
-      await navigator.clipboard?.writeText(shareUrl.value).catch(() => undefined);
-    } catch (cause) {
-      error.value = cause instanceof ApiError ? cause.message : '创建分享链接失败';
-    } finally {
-      shareBusy.value = false;
     }
   }
 
@@ -225,79 +183,161 @@
     }
   }
 
+  async function moveDocument(parentId: string | null) {
+    const id = draggedId.value;
+    draggedId.value = null;
+    if (!id || id === parentId) return;
+    try {
+      await documentApi.update(id, { parent_id: parentId ?? '' });
+      await load();
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '移动文档失败';
+    }
+  }
+
+  async function reorderDocument(doc: DocumentMeta, direction: -1 | 1) {
+    const siblings = documents.value
+      .filter((item) => item.parent_id === doc.parent_id)
+      .sort((a, b) => a.sort_order - b.sort_order);
+    const index = siblings.findIndex((item) => item.id === doc.id);
+    const swap = siblings[index + direction];
+    if (!swap) return;
+    try {
+      await Promise.all([
+        documentApi.update(doc.id, { sort_order: swap.sort_order }),
+        documentApi.update(swap.id, { sort_order: doc.sort_order }),
+      ]);
+      await load();
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '排序失败';
+    }
+  }
+
+  async function shareSpace() {
+    shareBusy.value = true;
+    try {
+      const link = await spaceApi.share(spaceId.value);
+      shareUrl.value = `${window.location.origin}/share/s/${link.token}`;
+      await navigator.clipboard?.writeText(shareUrl.value).catch(() => undefined);
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '创建分享链接失败';
+    } finally {
+      shareBusy.value = false;
+    }
+  }
+
   onMounted(load);
 </script>
 
 <template>
-  <section class="page">
-    <p class="breadcrumb"><NuxtLink to="/spaces">知识空间</NuxtLink> / {{ space?.name || '…' }}</p>
-    <header v-if="space" class="head">
-      <div>
-        <div class="title-row">
-          <input
-            v-if="isOwner"
-            v-model="nameDraft"
-            class="title-input"
-            maxlength="128"
-            aria-label="空间名称"
-            @blur="renameSpace"
-          />
-          <h1 v-else>{{ space.name }}</h1>
-          <span class="role">{{ space.my_role }}</span>
+  <section class="app-page">
+    <p v-if="error" class="alert">{{ error }}</p>
+
+    <header v-if="space" class="space-head">
+      <div class="space-title-block">
+        <div class="space-mark">{{ space.name.slice(0, 1) }}</div>
+        <div class="space-title-text">
+          <div class="title-row">
+            <input
+              v-if="isOwner"
+              v-model="nameDraft"
+              class="title-input"
+              maxlength="128"
+              aria-label="空间名称"
+              @blur="renameSpace"
+              @keyup.enter="renameSpace"
+            />
+            <h1 v-else>{{ space.name }}</h1>
+            <span class="badge" :class="space.my_role === 'OWNER' ? 'badge-green' : 'badge-ink'">
+              {{ space.my_role }}
+            </span>
+          </div>
+          <p>{{ space.description || '这个空间还没有描述。' }}</p>
         </div>
-        <p class="subtitle">{{ space.description || '还没有描述' }}</p>
       </div>
-      <div class="head-actions">
+      <div class="space-actions">
+        <a class="btn btn-secondary" href="#permissions">权限设置</a>
         <button
           v-if="canManage"
-          class="secondary"
+          class="btn btn-secondary"
           type="button"
           :disabled="shareBusy"
           @click="shareSpace"
         >
           {{ shareBusy ? '生成中…' : '分享空间' }}
         </button>
-        <button v-if="isOwner" class="danger" type="button" @click="deleteSpace">删除空间</button>
+        <button v-if="isOwner" class="btn btn-danger" type="button" @click="deleteSpace">
+          删除空间
+        </button>
       </div>
     </header>
 
-    <p v-if="error" class="alert">{{ error }}</p>
-    <p v-if="shareUrl" class="share-line">
+    <p v-if="shareUrl" class="note">
       空间只读链接：<a :href="shareUrl" target="_blank" rel="noreferrer">{{ shareUrl }}</a>
     </p>
 
-    <div class="columns">
-      <main class="panel">
-        <div class="section-head">
-          <h2>文档</h2>
-          <span>{{ documents.length }} 篇</span>
+    <div v-if="space" class="stats">
+      <span
+        ><strong>{{ documents.length }}</strong> 篇文档</span
+      >
+      <span
+        ><strong>{{ members.length }}</strong> 位成员</span
+      >
+      <span
+        ><strong>{{ trash.length }}</strong> 篇在回收站</span
+      >
+      <span v-if="canManage"
+        ><strong>{{ auditLogs.length }}</strong> 条审计记录</span
+      >
+    </div>
+
+    <div class="content-grid">
+      <main class="panel tree-panel">
+        <div class="panel-head tree-head">
+          <div>
+            <p class="eyebrow">Documents</p>
+            <h2>文档树</h2>
+          </div>
+          <span class="meta">拖动改变层级，↑ / ↓ 调整顺序</span>
         </div>
+
         <form class="create-doc" @submit.prevent="createDocument">
-          <input v-model="newTitle" maxlength="255" placeholder="新文档标题" required />
-          <button type="submit" :disabled="creatingDoc">
+          <input
+            v-model="newTitle"
+            class="input"
+            maxlength="255"
+            placeholder="输入标题，创建一篇新文档"
+            required
+          />
+          <button class="btn btn-primary" type="submit" :disabled="creatingDoc">
             {{ creatingDoc ? '创建中…' : '新建文档' }}
           </button>
         </form>
+
         <div
-          class="tree-root"
+          class="root-drop"
           :class="{ over: draggedId !== null }"
           @dragover.prevent
           @drop.prevent="moveDocument(null)"
         >
-          拖到这里移到根目录
+          松开鼠标移到根目录
         </div>
-        <ul class="doc-list">
+
+        <ul class="tree-list">
           <li
             v-for="item in flattenedTree"
             :key="item.doc.id"
-            :style="{ paddingLeft: `${item.depth * 1.2}rem` }"
+            class="tree-item"
+            :style="{ paddingLeft: `${item.depth * 1.15}rem` }"
             draggable="true"
             @dragstart="draggedId = item.doc.id"
             @dragover.prevent
             @drop.stop.prevent="moveDocument(item.doc.id)"
           >
-            <NuxtLink :to="`/documents/${item.doc.id}`">
-              <span class="doc-title">{{ item.doc.title }}</span>
+            <span class="drag-handle" aria-hidden="true">⠿</span>
+            <NuxtLink class="tree-link" :to="`/documents/${item.doc.id}`">
+              <span class="doc-bullet" />
+              <span class="doc-name">{{ item.doc.title }}</span>
               <span class="doc-meta"
                 >v{{ item.doc.revision }} · {{ item.doc.updated_by.name }}</span
               >
@@ -312,43 +352,28 @@
             </span>
           </li>
         </ul>
-        <p v-if="!loading && documents.length === 0" class="empty">还没有文档，创建第一篇吧。</p>
-        <details v-if="canManage" class="audit">
-          <summary>操作审计（最近 {{ auditLogs.length }} 条）</summary>
-          <ul>
-            <li v-for="log in auditLogs" :key="log.id">
-              <span
-                ><strong>{{ log.actor.name }}</strong> · {{ log.action }}</span
-              >
-              <time>{{ new Date(log.created_at).toLocaleString() }}</time>
-            </li>
-          </ul>
-        </details>
-        <details v-if="trash.length" class="trash">
-          <summary>回收站（{{ trash.length }}）</summary>
-          <ul>
-            <li v-for="document in trash" :key="document.id">
-              <span>{{ document.title }}</span>
-              <button type="button" @click="restoreDocument(document)">还原</button>
-            </li>
-          </ul>
-        </details>
+        <p v-if="!loading && documents.length === 0" class="empty-state">
+          <strong>还没有文档</strong>
+          <span>从上方输入标题，创建第一篇文档。</span>
+        </p>
       </main>
 
-      <aside class="panel">
-        <div class="section-head">
-          <h2>成员</h2>
-          <span>{{ members.length }} 人</span>
-        </div>
-        <ul class="member-list">
-          <li v-for="member in members" :key="member.user.id">
-            <div>
-              <strong>{{ member.user.name }}</strong
-              ><span class="member-id">#{{ member.user.id }}</span>
-            </div>
-            <div class="member-actions">
+      <aside class="side-stack">
+        <section class="panel panel-pad">
+          <div class="panel-head">
+            <h2>成员</h2>
+            <span class="meta">{{ members.length }} 人</span>
+          </div>
+          <ul class="member-list">
+            <li v-for="member in members" :key="member.user.id">
+              <span class="avatar">{{ member.user.name.slice(0, 1) }}</span>
+              <span class="member-text">
+                <strong>{{ member.user.name }}</strong>
+                <small>#{{ member.user.id }}</small>
+              </span>
               <select
                 v-if="canManage && member.role !== 'OWNER'"
+                class="role-select"
                 :value="member.role"
                 @change="changeRole(member, ($event.target as HTMLSelectElement).value)"
               >
@@ -356,341 +381,496 @@
                 <option value="EDITOR">EDITOR</option>
                 <option value="VIEWER">VIEWER</option>
               </select>
-              <span v-else class="role-text">{{ member.role }}</span>
+              <span v-else class="badge badge-ink">{{ member.role }}</span>
               <button
                 v-if="canManage && member.role !== 'OWNER'"
+                class="icon-btn danger"
                 type="button"
-                class="link-danger"
+                title="移除成员"
                 @click="removeMember(member)"
               >
-                移除
-              </button>
-            </div>
-          </li>
-        </ul>
-
-        <form v-if="canManage" class="invite" @submit.prevent="addMember">
-          <h3>邀请成员</h3>
-          <div class="search-row">
-            <input
-              v-model="searchTerm"
-              placeholder="按昵称或邮箱搜索"
-              @keyup.enter.prevent="searchUsers"
-            />
-            <button type="button" @click="searchUsers">搜索</button>
-          </div>
-          <ul v-if="searchResults.length" class="search-results">
-            <li v-for="candidate in searchResults" :key="candidate.id">
-              <button type="button" @click="selectedUser = candidate">
-                {{ candidate.name }} <span>#{{ candidate.id }}</span>
+                ×
               </button>
             </li>
           </ul>
-          <p v-if="selectedUser" class="selected">已选择：{{ selectedUser.name }}</p>
-          <div class="invite-row">
-            <select v-model="inviteRole">
-              <option value="EDITOR">EDITOR</option>
-              <option value="VIEWER">VIEWER</option>
-              <option value="ADMIN">ADMIN</option>
-            </select>
-            <button type="submit" :disabled="!selectedUser || inviting">
-              {{ inviting ? '添加中…' : '添加' }}
-            </button>
-          </div>
-        </form>
+
+          <form v-if="canManage" class="invite" @submit.prevent="addMember">
+            <div class="invite-search">
+              <input
+                v-model="searchTerm"
+                class="input"
+                placeholder="搜索昵称或邮箱"
+                @keyup.enter.prevent="searchUsers"
+              />
+              <button class="btn btn-secondary btn-sm" type="button" @click="searchUsers">
+                搜索
+              </button>
+            </div>
+            <ul v-if="searchResults.length" class="search-results">
+              <li v-for="candidate in searchResults" :key="candidate.id">
+                <button type="button" @click="selectedUser = candidate">
+                  <span class="avatar">{{ candidate.name.slice(0, 1) }}</span>
+                  {{ candidate.name }}
+                  <small>#{{ candidate.id }}</small>
+                </button>
+              </li>
+            </ul>
+            <p v-if="selectedUser" class="selected">已选择：{{ selectedUser.name }}</p>
+            <div class="invite-row">
+              <select v-model="inviteRole" class="select">
+                <option value="EDITOR">EDITOR</option>
+                <option value="VIEWER">VIEWER</option>
+                <option value="ADMIN">ADMIN</option>
+              </select>
+              <button class="btn btn-primary" type="submit" :disabled="!selectedUser || inviting">
+                {{ inviting ? '添加中…' : '添加成员' }}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <details id="permissions" class="panel panel-pad disclosure permission-panel">
+          <summary>权限设置 <span>空间 / 页面</span></summary>
+          <p class="permission-hint">
+            空间角色决定空间内所有文档页面的读写权限；文档页面不单独设置权限。
+          </p>
+          <table class="permission-table">
+            <thead>
+              <tr>
+                <th>操作</th>
+                <th>OWNER</th>
+                <th>ADMIN</th>
+                <th>EDITOR</th>
+                <th>VIEWER</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>查看文档</td>
+                <td>✓</td>
+                <td>✓</td>
+                <td>✓</td>
+                <td>✓</td>
+              </tr>
+              <tr>
+                <td>创建 / 编辑文档</td>
+                <td>✓</td>
+                <td>✓</td>
+                <td>✓</td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>管理成员</td>
+                <td>✓</td>
+                <td>✓</td>
+                <td>—</td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>空间设置 / 删除</td>
+                <td>✓</td>
+                <td>—</td>
+                <td>—</td>
+                <td>—</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="permission-hint">
+            公开分享链接是只读能力链接；在文档页点「分享」或此处「分享空间」生成，撤销后立即失效。
+          </p>
+        </details>
+
+        <details v-if="canManage" class="panel panel-pad disclosure">
+          <summary>
+            操作审计 <span>{{ auditLogs.length }}</span>
+          </summary>
+          <ul class="audit-list">
+            <li v-for="log in auditLogs" :key="log.id">
+              <span
+                ><strong>{{ log.actor.name }}</strong> · {{ log.action }}</span
+              >
+              <time>{{ new Date(log.created_at).toLocaleString() }}</time>
+            </li>
+          </ul>
+          <p v-if="auditLogs.length === 0" class="muted small">还没有审计记录。</p>
+        </details>
+
+        <details v-if="trash.length" class="panel panel-pad disclosure">
+          <summary>
+            回收站 <span>{{ trash.length }}</span>
+          </summary>
+          <ul class="trash-list">
+            <li v-for="document in trash" :key="document.id">
+              <span>{{ document.title }}</span>
+              <button class="btn btn-ghost btn-sm" type="button" @click="restoreDocument(document)">
+                还原
+              </button>
+            </li>
+          </ul>
+        </details>
       </aside>
     </div>
   </section>
 </template>
 
 <style scoped>
-  .page {
-    max-width: 78rem;
-    padding: 2.5rem 1.5rem 5rem;
-    margin: 0 auto;
-  }
-  .breadcrumb {
-    margin: 0 0 1rem;
-    color: #9ca3af;
-    font-size: 0.85rem;
-  }
-  .breadcrumb a {
-    color: #6b7280;
-    text-decoration: none;
-  }
-  .head {
+  .space-head {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
     justify-content: space-between;
+    gap: 1.2rem;
+    margin-bottom: 1rem;
+  }
+  .space-title-block {
+    display: flex;
+    align-items: flex-start;
     gap: 1rem;
-    margin-bottom: 1.5rem;
+  }
+  .space-mark {
+    display: grid;
+    width: 52px;
+    height: 52px;
+    flex: 0 0 52px;
+    place-items: center;
+    border-radius: 15px;
+    background: var(--accent-soft);
+    color: #b44a31;
+    font-size: 1.3rem;
+    font-weight: 750;
+  }
+  .space-title-text {
+    display: grid;
+    gap: 0.4rem;
   }
   .title-row {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 0.65rem;
   }
-  h1 {
+  .title-row h1 {
     margin: 0;
-    font-size: clamp(2rem, 4vw, 2.8rem);
+    font-size: clamp(1.8rem, 3.2vw, 2.5rem);
     letter-spacing: -0.05em;
   }
   .title-input {
-    width: min(30rem, 70vw);
-    padding: 0.2rem 0.4rem;
+    width: min(30rem, 65vw);
+    padding: 0.1rem 0.3rem;
     border: 1px solid transparent;
-    border-radius: 0.5rem;
+    border-radius: 7px;
     background: transparent;
-    color: #171b25;
+    color: var(--ink);
     font: inherit;
-    font-size: clamp(2rem, 4vw, 2.8rem);
+    font-size: clamp(1.8rem, 3.2vw, 2.5rem);
     font-weight: 700;
     letter-spacing: -0.05em;
+    outline: none;
   }
   .title-input:hover,
   .title-input:focus {
-    border-color: #e5e7eb;
-    background: #fff;
-    outline: none;
-  }
-  .role {
-    padding: 0.25rem 0.55rem;
-    border-radius: 999px;
-    background: #fff1ec;
-    color: #b43c1f;
-    font-size: 0.72rem;
-    font-weight: 700;
-  }
-  .subtitle {
-    margin: 0.5rem 0 0;
-    color: #6b7280;
-  }
-  .danger {
-    padding: 0.55rem 0.8rem;
-    border: 1px solid #fecaca;
-    border-radius: 0.7rem;
-    background: #fff;
-    color: #b91c1c;
-    font: inherit;
-    cursor: pointer;
-  }
-  .alert {
-    padding: 0.8rem 1rem;
-    border-radius: 0.8rem;
-    background: #fff1ec;
-    color: #b43c1f;
-  }
-  .columns {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 21rem;
-    gap: 1.5rem;
-  }
-  .panel {
-    padding: 1.4rem;
-    border: 1px solid rgb(23 27 37 / 8%);
-    border-radius: 1.2rem;
+    border-color: var(--line);
     background: #fff;
   }
-  .section-head {
+  .space-title-text p {
+    margin: 0;
+    color: var(--muted-ink);
+    font-size: 0.86rem;
+    line-height: 1.6;
+  }
+  .space-actions {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .note a {
+    color: inherit;
+  }
+  .stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.2rem;
+    padding: 0.7rem 1rem;
+    margin: 1rem 0 1.3rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: rgb(255 255 255 / 55%);
+    color: var(--muted-ink);
+    font-size: 0.75rem;
+  }
+  .stats strong {
+    color: var(--ink);
+    font-size: 0.9rem;
+  }
+  .content-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 22rem;
+    gap: 1.2rem;
+    align-items: start;
+  }
+  .tree-panel {
+    padding: 1.3rem;
+  }
+  .tree-head {
     margin-bottom: 1rem;
   }
-  .section-head h2 {
-    margin: 0;
-    font-size: 1.1rem;
-  }
-  .section-head span {
-    color: #9ca3af;
-    font-size: 0.8rem;
+  .tree-head h2 {
+    font-size: 1.05rem;
   }
   .create-doc {
     display: flex;
-    gap: 0.6rem;
-    margin-bottom: 1.2rem;
+    gap: 0.5rem;
+    margin-bottom: 0.8rem;
   }
-  .create-doc input {
+  .create-doc .input {
     flex: 1;
-    padding: 0.7rem 0.8rem;
-    border: 1px solid #e5e7eb;
-    border-radius: 0.7rem;
-    font: inherit;
-    outline: none;
   }
-  .create-doc button,
-  .invite button {
-    padding: 0.7rem 0.9rem;
-    border: 0;
-    border-radius: 0.7rem;
-    background: #171b25;
-    color: #fff;
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
+  .root-drop {
+    padding: 0.5rem;
+    margin-bottom: 0.45rem;
+    border: 1px dashed var(--line-strong);
+    border-radius: 8px;
+    color: #a8acb4;
+    font-size: 0.66rem;
+    text-align: center;
+    transition: 0.15s ease;
   }
-  .create-doc button:disabled,
-  .invite button:disabled {
-    opacity: 0.5;
+  .root-drop.over {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: #b44a31;
   }
-  .doc-list {
+  .tree-list {
     display: grid;
-    gap: 0.4rem;
+    gap: 0.15rem;
     padding: 0;
     margin: 0;
     list-style: none;
   }
-  .doc-list a {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.8rem 0.9rem;
-    border-radius: 0.7rem;
-    color: inherit;
-    text-decoration: none;
-  }
-  .doc-list a:hover {
-    background: #f9fafb;
-  }
-  .doc-title {
-    font-weight: 600;
-  }
-  .doc-meta {
-    color: #9ca3af;
-    font-size: 0.75rem;
-    white-space: nowrap;
-  }
-  .empty {
-    padding: 1.5rem;
-    border: 1px dashed #d1d5db;
-    border-radius: 0.8rem;
-    color: #6b7280;
-    text-align: center;
-  }
-  .trash {
-    margin-top: 1.4rem;
-    color: #6b7280;
-    font-size: 0.85rem;
-  }
-  .trash ul {
-    padding-left: 1rem;
-  }
-  .trash li {
+  .tree-item {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.3rem 0;
+    gap: 0.3rem;
+    min-height: 2.8rem;
+    border-radius: 9px;
+    transition: background 0.15s ease;
   }
-  .trash button {
-    border: 0;
-    background: none;
-    color: #e86f4f;
-    font: inherit;
+  .tree-item:hover {
+    background: #faf9f6;
+  }
+  .drag-handle {
+    color: #c7c9cf;
+    font-size: 0.75rem;
+    cursor: grab;
+  }
+  .tree-link {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.55rem 0.3rem;
+    color: var(--ink-soft);
+    text-decoration: none;
+  }
+  .doc-bullet {
+    width: 6px;
+    height: 6px;
+    flex: 0 0 6px;
+    border-radius: 2px;
+    background: #d8d4cc;
+  }
+  .tree-item:hover .doc-bullet {
+    background: var(--accent);
+  }
+  .doc-name {
+    overflow: hidden;
+    flex: 1;
+    font-size: 0.84rem;
     font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .doc-meta {
+    color: #b0b3ba;
+    font-size: 0.64rem;
+    white-space: nowrap;
+  }
+  .tree-actions {
+    display: flex;
+    gap: 0.1rem;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+  .tree-item:hover .tree-actions {
+    opacity: 1;
+  }
+  .tree-actions button {
+    width: 1.5rem;
+    height: 1.5rem;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--muted-ink);
+    font-size: 0.65rem;
     cursor: pointer;
+  }
+  .tree-actions button:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .side-stack {
+    display: grid;
+    gap: 0.8rem;
   }
   .member-list {
     display: grid;
-    gap: 0.7rem;
+    gap: 0.65rem;
     padding: 0;
-    margin: 0 0 1.4rem;
+    margin: 0.9rem 0 0;
     list-style: none;
   }
   .member-list li {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem;
+    gap: 0.55rem;
   }
-  .member-list strong {
-    display: block;
-    font-size: 0.9rem;
+  .member-text {
+    display: grid;
+    min-width: 0;
+    flex: 1;
+    gap: 0.05rem;
   }
-  .member-id {
-    color: #9ca3af;
-    font-size: 0.7rem;
+  .member-text strong {
+    overflow: hidden;
+    font-size: 0.8rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .member-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
+  .member-text small {
+    color: #a8acb4;
+    font-size: 0.6rem;
   }
-  select {
-    padding: 0.35rem 0.4rem;
-    border: 1px solid #e5e7eb;
-    border-radius: 0.5rem;
+  .role-select {
+    padding: 0.25rem 0.3rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
     background: #fff;
+    color: var(--muted-ink);
     font: inherit;
-    font-size: 0.75rem;
+    font-size: 0.62rem;
   }
-  .role-text {
-    color: #9ca3af;
-    font-size: 0.75rem;
-  }
-  .link-danger {
+  .icon-btn {
+    width: 1.5rem;
+    height: 1.5rem;
     border: 0;
-    background: none;
-    color: #b91c1c;
-    font: inherit;
-    font-size: 0.75rem;
+    border-radius: 6px;
+    background: transparent;
+    color: #b0b3ba;
+    font-size: 0.9rem;
     cursor: pointer;
   }
+  .icon-btn.danger:hover {
+    background: #fff1f1;
+    color: #b42318;
+  }
   .invite {
-    padding-top: 1rem;
-    border-top: 1px solid #f3f4f6;
+    padding-top: 0.9rem;
+    margin-top: 1rem;
+    border-top: 1px solid var(--line);
   }
-  .invite h3 {
-    margin: 0 0 0.7rem;
-    font-size: 0.95rem;
-  }
-  .search-row {
+  .invite-search {
     display: flex;
-    gap: 0.4rem;
+    gap: 0.35rem;
   }
-  .search-row input {
-    flex: 1;
+  .invite-search .input {
     min-width: 0;
-    padding: 0.55rem 0.6rem;
-    border: 1px solid #e5e7eb;
-    border-radius: 0.6rem;
-    font: inherit;
+    flex: 1;
   }
   .search-results {
     display: grid;
-    gap: 0.3rem;
+    gap: 0.25rem;
     padding: 0;
     margin: 0.5rem 0 0;
     list-style: none;
   }
   .search-results button {
+    display: flex;
     width: 100%;
-    padding: 0.5rem 0.6rem;
-    border: 1px solid #f3f4f6;
-    border-radius: 0.5rem;
-    background: #fafafa;
-    color: #171b25;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.35rem 0.4rem;
+    border: 0;
+    border-radius: 7px;
+    background: #faf9f6;
+    color: var(--ink-soft);
     font: inherit;
+    font-size: 0.75rem;
     text-align: left;
     cursor: pointer;
   }
-  .search-results span {
-    color: #9ca3af;
-    font-size: 0.7rem;
+  .search-results small {
+    color: #a8acb4;
+    font-size: 0.6rem;
   }
   .selected {
-    margin: 0.5rem 0;
-    color: #374151;
-    font-size: 0.8rem;
+    margin: 0.45rem 0;
+    color: var(--green);
+    font-size: 0.72rem;
   }
   .invite-row {
     display: flex;
-    gap: 0.4rem;
+    gap: 0.35rem;
   }
-  @media (max-width: 900px) {
-    .columns {
+  .invite-row .select {
+    flex: 1;
+  }
+  .disclosure summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--ink-soft);
+    font-size: 0.82rem;
+    font-weight: 650;
+    cursor: pointer;
+    list-style: none;
+  }
+  .disclosure summary::-webkit-details-marker {
+    display: none;
+  }
+  .disclosure summary span {
+    color: #a8acb4;
+    font-size: 0.68rem;
+  }
+  .audit-list,
+  .trash-list {
+    display: grid;
+    gap: 0.45rem;
+    padding: 0;
+    margin: 0.9rem 0 0;
+    list-style: none;
+  }
+  .audit-list li,
+  .trash-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.4rem;
+    color: var(--muted-ink);
+    font-size: 0.72rem;
+  }
+  .audit-list strong {
+    color: var(--ink-soft);
+  }
+  .audit-list time {
+    color: #b0b3ba;
+    font-size: 0.62rem;
+  }
+  .small {
+    font-size: 0.72rem;
+  }
+  @media (max-width: 1000px) {
+    .content-grid {
       grid-template-columns: 1fr;
     }
   }

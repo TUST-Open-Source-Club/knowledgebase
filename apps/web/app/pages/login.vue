@@ -1,8 +1,10 @@
 <script setup lang="ts">
   import { ApiError } from '@infrastructure/http/client';
+  definePageMeta({ layout: 'auth' });
 
-  useHead({ title: '登录 · 开源协会知识库' });
+  useHead({ title: '登录' });
   const auth = useAuthStore();
+  const site = await useSiteSettings();
   const route = useRoute();
   const email = ref('');
   const password = ref('');
@@ -36,161 +38,101 @@
 </script>
 
 <template>
-  <section class="auth-page">
-    <div class="auth-card">
-      <p class="auth-eyebrow">KnowledgeBase / Firmament</p>
-      <h1>登录</h1>
-      <p class="auth-subtitle">继续整理属于社团的知识。</p>
-
-      <form class="auth-form" @submit.prevent="submit">
-        <label>
-          <span>邮箱</span>
-          <input
-            v-model="email"
-            type="email"
-            autocomplete="email"
-            required
-            :disabled="Boolean(challengeId)"
-          />
-        </label>
-        <label>
-          <span>密码</span>
-          <input
-            v-model="password"
-            type="password"
-            autocomplete="current-password"
-            required
-            :disabled="Boolean(challengeId)"
-          />
-        </label>
-        <label v-if="challengeId">
-          <span>两步验证码</span>
-          <input
-            v-model="code"
-            inputmode="numeric"
-            maxlength="6"
-            autocomplete="one-time-code"
-            required
-          />
-        </label>
-
-        <p v-if="error" class="auth-error">{{ error }}</p>
-
-        <button class="auth-primary" type="submit" :disabled="submitting">
-          {{ submitting ? '处理中…' : challengeId ? '验证并登录' : '登录' }}
-        </button>
-      </form>
-
-      <p class="auth-switch">还没有账号？<NuxtLink to="/register">注册</NuxtLink></p>
+  <section class="auth-form-wrap">
+    <div class="auth-form-head">
+      <p class="eyebrow">Welcome back</p>
+      <h1>登录{{ site.site_short_name }}</h1>
+      <p>继续整理属于社团的知识。</p>
     </div>
+
+    <form class="auth-form" @submit.prevent="submit">
+      <label class="field">
+        <span>邮箱</span>
+        <input
+          v-model="email"
+          class="input"
+          type="email"
+          autocomplete="email"
+          placeholder="you@example.com"
+          required
+          :disabled="Boolean(challengeId)"
+        />
+      </label>
+      <label class="field">
+        <span>密码</span>
+        <input
+          v-model="password"
+          class="input"
+          type="password"
+          autocomplete="current-password"
+          placeholder="输入密码"
+          required
+          :disabled="Boolean(challengeId)"
+        />
+      </label>
+      <label v-if="challengeId" class="field">
+        <span>两步验证码</span>
+        <input
+          v-model="code"
+          class="input"
+          inputmode="numeric"
+          maxlength="6"
+          autocomplete="one-time-code"
+          placeholder="6 位验证码"
+          required
+        />
+      </label>
+
+      <p v-if="error" class="alert">{{ error }}</p>
+
+      <button class="btn btn-primary btn-block auth-submit" type="submit" :disabled="submitting">
+        {{ submitting ? '处理中…' : challengeId ? '验证并登录' : '登录' }}
+      </button>
+    </form>
+
+    <p class="auth-switch">还没有账号？<NuxtLink to="/register">创建一个</NuxtLink></p>
+    <p class="auth-legal">登录即表示同意以 AGPL-3.0 许可证参与共同维护。</p>
   </section>
 </template>
 
 <style scoped>
-  .auth-page {
-    display: grid;
-    min-height: calc(100dvh - 12rem);
-    padding: 3rem 1.5rem;
-    place-items: center;
+  .auth-form-wrap {
+    width: min(100%, 23rem);
+    margin: 0 auto;
   }
-
-  .auth-card {
-    width: min(100%, 26rem);
-    padding: 2.25rem;
-    border: 1px solid rgb(255 255 255 / 65%);
-    border-radius: 1.75rem;
-    background: rgb(255 255 255 / 82%);
-    box-shadow: 0 30px 80px rgb(23 27 37 / 10%);
-    backdrop-filter: blur(18px);
-  }
-
-  .auth-eyebrow {
-    margin: 0 0 0.5rem;
-    color: #e86f4f;
-    font-size: 0.75rem;
-    font-weight: 700;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-  }
-
-  h1 {
+  .auth-form-head h1 {
     margin: 0;
     font-size: 2rem;
-    letter-spacing: -0.04em;
+    letter-spacing: -0.05em;
   }
-
-  .auth-subtitle {
-    margin: 0.5rem 0 1.75rem;
-    color: #6b7280;
-  }
-
-  .auth-form {
-    display: grid;
-    gap: 1rem;
-  }
-
-  label {
-    display: grid;
-    gap: 0.4rem;
-    color: #374151;
-    font-size: 0.875rem;
-    font-weight: 600;
-  }
-
-  input {
-    width: 100%;
-    padding: 0.8rem 0.95rem;
-    border: 1px solid #e5e7eb;
-    border-radius: 0.8rem;
-    background: #fff;
-    color: #111827;
-    font: inherit;
-    outline: none;
-    transition:
-      border-color 0.15s ease,
-      box-shadow 0.15s ease;
-  }
-
-  input:focus {
-    border-color: #e86f4f;
-    box-shadow: 0 0 0 3px rgb(232 111 79 / 14%);
-  }
-
-  .auth-primary {
-    margin-top: 0.35rem;
-    padding: 0.85rem 1rem;
-    border: 0;
-    border-radius: 0.9rem;
-    background: #171b25;
-    color: #fff;
-    font: inherit;
-    font-weight: 700;
-    cursor: pointer;
-  }
-
-  .auth-primary:disabled {
-    opacity: 0.6;
-    cursor: wait;
-  }
-
-  .auth-error {
-    margin: 0;
-    padding: 0.7rem 0.8rem;
-    border-radius: 0.7rem;
-    background: #fff1ec;
-    color: #b43c1f;
+  .auth-form-head > p:last-child {
+    margin: 0.5rem 0 0;
+    color: var(--muted-ink);
     font-size: 0.85rem;
   }
-
+  .auth-form {
+    display: grid;
+    gap: 0.9rem;
+    margin-top: 1.8rem;
+  }
+  .auth-submit {
+    margin-top: 0.3rem;
+    padding: 0.8rem 1rem;
+  }
   .auth-switch {
     margin: 1.5rem 0 0;
-    color: #6b7280;
-    font-size: 0.9rem;
-    text-align: center;
+    color: var(--muted-ink);
+    font-size: 0.8rem;
   }
-
   .auth-switch a {
-    color: #e86f4f;
+    color: var(--accent);
     font-weight: 700;
+    text-decoration: none;
+  }
+  .auth-legal {
+    margin: 1.6rem 0 0;
+    color: #b0b3ba;
+    font-size: 0.66rem;
+    line-height: 1.6;
   }
 </style>

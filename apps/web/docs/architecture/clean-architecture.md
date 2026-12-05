@@ -62,7 +62,7 @@
 
 ## 典型调用链
 
-当前 `/`、`/login`、`/register`、`/spaces`、`/spaces/[id]`、`/documents/[id]`、`/search`、`/settings` 已接入真实业务：认证、空间与成员、文档编辑、版本历史、评论、搜索和账号安全设置均可用。
+当前 `/`、`/login`、`/register`、`/spaces`、`/spaces/[id]`、`/documents/[id]`、`/search`、`/settings`、`/admin/site`、`/admin/users` 已接入真实业务：认证、空间与成员、文档编辑、版本历史、评论、搜索和账号安全设置均可用。
 
 MVP 阶段页面通过 Pinia store（`app/stores`）与 `infrastructure/http` 调用后端；`infrastructure/http` 负责 Token、刷新与错误解析，页面只负责组合与展示。复杂流程（编辑器自动保存、版本对比、媒体上传）后续可继续下沉到 application/use-cases 与 interface-adapters，形成如下调用链：
 

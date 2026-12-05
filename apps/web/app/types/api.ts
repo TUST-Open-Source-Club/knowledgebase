@@ -11,6 +11,7 @@ export interface UserBrief {
 export interface User extends UserBrief {
   email: string;
   totp_enabled: boolean;
+  is_site_admin: boolean;
   created_at: string;
 }
 
@@ -140,6 +141,15 @@ export interface PublicSpace {
   documents: DocumentMeta[];
 }
 
+export interface PublicSpaceSummary {
+  token: string;
+  space_id: string;
+  name: string;
+  description: string;
+  doc_count: number;
+  updated_at: string;
+}
+
 export interface AuditLog {
   id: string;
   space_id: string;
@@ -149,6 +159,43 @@ export interface AuditLog {
   target_id: string | null;
   details: Record<string, unknown> | null;
   created_at: string;
+}
+
+export interface SiteSettings {
+  site_name: string;
+  site_short_name: string;
+  site_subtitle: string;
+  site_description: string;
+  logo_url: string;
+  creator_name: string;
+  creator_url: string;
+  footer_text: string;
+  contact_email: string;
+  allow_registration: boolean;
+  updated_at: string;
+}
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  name: string;
+  avatar_url: string;
+  totp_enabled: boolean;
+  is_disabled: boolean;
+  is_site_admin: boolean;
+  created_at: string;
+}
+
+export interface CreatedUser {
+  user: AdminUser;
+  temporary_password: string | null;
+}
+
+export interface ImportUsersResult {
+  created: number;
+  skipped: number;
+  errors: { row: number; email: string; message: string }[];
+  temporary_passwords: { email: string; password: string }[];
 }
 
 export interface ApiErrorBody {
