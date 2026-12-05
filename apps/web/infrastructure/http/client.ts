@@ -165,3 +165,9 @@ export function apiOrigin(): string {
     return '';
   }
 }
+
+/// Yjs WebSocket 基地址（把 http(s) 换成 ws(s)）。
+export function apiWsBase(): string {
+  const base = apiUrl('/ws');
+  return base.replace(/^http/, 'ws');
+}

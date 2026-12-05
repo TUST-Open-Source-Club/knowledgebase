@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import { onMounted, ref, watch } from 'vue';
-  import { Editor, defaultValueCtx, rootCtx } from '@milkdown/kit/core';
+  import { Editor, defaultValueCtx, editorViewCtx, rootCtx } from '@milkdown/kit/core';
   import { commonmark } from '@milkdown/kit/preset/commonmark';
   import { gfm } from '@milkdown/kit/preset/gfm';
   import { history } from '@milkdown/kit/plugin/history';
@@ -10,10 +10,13 @@
   import '@milkdown/kit/prose/view/style/prosemirror.css';
   import '@milkdown/kit/prose/tables/style/tables.css';
 
-  const props = defineProps<{
-    modelValue: string;
-    editable?: boolean;
-  }>();
+  const props = withDefaults(
+    defineProps<{
+      modelValue: string;
+      editable?: boolean;
+    }>(),
+    { editable: true }
+  );
 
   const emit = defineEmits<{
     'update:modelValue': [value: string];
@@ -34,6 +37,11 @@
           emit('update:modelValue', markdown);
           emit('change', markdown);
         });
+        if (!props.editable) {
+          ctx.get(listenerCtx).mounted((mountedCtx) => {
+            mountedCtx.get(editorViewCtx).setProps({ editable: () => false });
+          });
+        }
       })
       .use(commonmark)
       .use(gfm)

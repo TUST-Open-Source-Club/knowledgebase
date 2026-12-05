@@ -2,13 +2,17 @@
 
 import type {
   AuthResponse,
+  AuditLog,
   Comment,
   DiffResult,
   DocumentContent,
   DocumentMeta,
   MediaMeta,
   PageResult,
+  PublicDocument,
+  PublicSpace,
   SearchHit,
+  ShareLink,
   Space,
   SpaceMember,
   User,
@@ -51,6 +55,8 @@ export const spaceApi = {
   get: (id: string) => apiFetch<Space>(`/spaces/${id}`),
   update: (id: string, input: { name?: string; description?: string }) =>
     apiFetch<Space>(`/spaces/${id}`, { method: 'PATCH', body: input }),
+  share: (id: string) => apiFetch<ShareLink>(`/spaces/${id}/share`, { method: 'POST' }),
+  unshare: (id: string) => apiFetch<undefined>(`/spaces/${id}/share`, { method: 'DELETE' }),
   remove: (id: string) => apiFetch<undefined>(`/spaces/${id}`, { method: 'DELETE' }),
   members: (id: string, page = 1, pageSize = 50) =>
     apiFetch<PageResult<SpaceMember>>(`/spaces/${id}/members?page=${page}&page_size=${pageSize}`),
@@ -66,16 +72,20 @@ export const spaceApi = {
         keyword ? `&keyword=${encodeURIComponent(keyword)}` : ''
       }`
     ),
-  createDocument: (id: string, input: { title: string; format?: string }) =>
+  createDocument: (id: string, input: { title: string; format?: string; parent_id?: string }) =>
     apiFetch<DocumentMeta>(`/spaces/${id}/documents`, { method: 'POST', body: input }),
   trash: (id: string, page = 1, pageSize = 20) =>
     apiFetch<PageResult<DocumentMeta>>(`/spaces/${id}/trash?page=${page}&page_size=${pageSize}`),
+  audit: (id: string, page = 1, pageSize = 50) =>
+    apiFetch<PageResult<AuditLog>>(`/spaces/${id}/audit?page=${page}&page_size=${pageSize}`),
 };
 
 export const documentApi = {
   get: (id: string) => apiFetch<DocumentMeta>(`/documents/${id}`),
-  update: (id: string, input: { title?: string; parent_id?: string | null }) =>
+  update: (id: string, input: { title?: string; parent_id?: string | null; sort_order?: number }) =>
     apiFetch<DocumentMeta>(`/documents/${id}`, { method: 'PATCH', body: input }),
+  share: (id: string) => apiFetch<ShareLink>(`/documents/${id}/share`, { method: 'POST' }),
+  unshare: (id: string) => apiFetch<undefined>(`/documents/${id}/share`, { method: 'DELETE' }),
   remove: (id: string) => apiFetch<undefined>(`/documents/${id}`, { method: 'DELETE' }),
   restore: (id: string) => apiFetch<DocumentMeta>(`/documents/${id}/restore`, { method: 'POST' }),
   content: (id: string) => apiFetch<DocumentContent>(`/documents/${id}/content`),
@@ -123,6 +133,22 @@ export const commentApi = {
     apiFetch<Comment>(`/comments/${commentId}/resolve`, { method: 'POST' }),
   remove: (commentId: string) =>
     apiFetch<undefined>(`/comments/${commentId}`, { method: 'DELETE' }),
+};
+
+export const shareApi = {
+  document: (token: string) =>
+    apiFetch<PublicDocument>(`/public/documents/${token}`, { auth: false }),
+  space: (token: string) => apiFetch<PublicSpace>(`/public/spaces/${token}`, { auth: false }),
+  spaceDocument: (token: string, docId: string) =>
+    apiFetch<PublicDocument>(`/public/spaces/${token}/documents/${docId}`, { auth: false }),
+};
+
+export const wsApi = {
+  ticket: (docId: string) =>
+    apiFetch<{ ticket: string; expires_in: number }>('/ws/ticket', {
+      method: 'POST',
+      body: { doc_id: docId },
+    }),
 };
 
 export const mediaApi = {
