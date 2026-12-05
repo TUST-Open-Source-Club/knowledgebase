@@ -70,17 +70,3 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.suffix }}
           cache-to: type=gha,mode=max,scope=${{ matrix.suffix }}
-
-      - name: Make GHCR package public
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          image_name="${GITHUB_REPOSITORY,,}-${{ matrix.suffix }}"
-          owner="${image_name%%/*}"
-          package="${image_name#*/}"
-          if gh api --method PATCH "/orgs/${owner}/packages/container/${package}" -f visibility=public >/dev/null 2>&1; then
-            echo "Published ${package} as public"
-          else
-            gh api --method PATCH "/users/${owner}/packages/container/${package}" -f visibility=public
-          fi

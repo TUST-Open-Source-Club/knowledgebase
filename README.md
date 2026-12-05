@@ -195,7 +195,7 @@ docker compose pull
 docker compose up -d
 ```
 
-镜像由 GitHub Actions 在 `main` / `v*` 标签推送时构建并发布到 GHCR，工作流会把新包设为 public：
+镜像由 GitHub Actions 在 `main` / `v*` 标签推送时构建并发布到 GHCR：
 
 - `ghcr.io/tust-open-source-club/knowledgebase-server`
 - `ghcr.io/tust-open-source-club/knowledgebase-web`
