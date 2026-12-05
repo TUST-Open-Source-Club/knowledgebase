@@ -27,7 +27,7 @@
 | 权限控制（服务端角色鉴权、不可见资源 404） | P0 | ✅ 已实现 |
 | 软删除 / 回收站与还原 | P0 / P1 | ✅ 已实现 |
 | 评论、全文搜索 | P1 | ✅ 前后端已实现 |
-| 媒体附件（≤ 20MB，图片 / 视频 / 文件白名单） | P1 | ✅ 后端已实现；编辑器上传入口待补 |
+| 媒体附件（≤ 20MB，图片 / 视频 / 文件白名单） | P1 | ✅ 已实现（编辑器上传入口） |
 | 实时协作、公开分享、操作审计、树形目录 | P2 | 待排期 |
 | 健康检查 `/healthz`、`/readyz` | P0 | ✅ 已实现 |
 
@@ -206,7 +206,7 @@ pnpm --filter knowledgebase-web dev
 | `APP_TOTP_KEY` | 开发占位值 | TOTP 密钥加密口令（生产必须替换） |
 | `APP_MEDIA_DIR` | `data/media` | 媒体文件存储目录 |
 | `APP_MAX_UPLOAD_BYTES` | `20971520` | 单文件上传上限（字节） |
-| `NUXT_PUBLIC_API_BASE` | `http://127.0.0.1:8080/api/v1` | 前端调用的后端 API 地址（Nuxt runtimeConfig） |
+| `NUXT_PUBLIC_API_BASE` | `http://localhost:8080/api/v1` | 前端调用的后端 API 地址（Nuxt runtimeConfig） |
 
 ## 文档索引
 
@@ -224,7 +224,7 @@ pnpm --filter knowledgebase-web dev
 ## 路线图
 
 - **P0（已完成）**：认证闭环、空间与成员、文档 CRUD + 乐观锁、历史版本与回滚、Milkdown 编辑器与自动保存。
-- **P1（已完成主体）**：评论、媒体附件接口、全文搜索、回收站界面；离线兜底、限流与媒体编辑器入口待补。
+- **P1（已完成主体）**：评论、媒体附件、全文搜索、回收站界面、离线草稿恢复与限流；版本保留策略待补。
 - **P2（待排期）**：实时协作、公开分享、操作审计、树形目录界面。
 
 详见 [`docs/architecture.md#演进路线图`](docs/architecture.md#演进路线图)。

@@ -288,7 +288,7 @@ v1 文档在空间内平铺；`parent_id` 字段保留给 v2 树形目录。移�
 |方法|路径|权限|请求/参数|响应|
 |---|---|---|---|---|
 |POST|`/api/v1/media`|登录|multipart `file`，form `purpose: avatar | doc-image | doc-file`、`doc_id?`|`MediaMeta`|
-|GET|`/api/v1/media/{key}`|按空间权限|path `key`|二进制流（或 302 到签名 URL）|
+|GET|`/api/v1/media/{key}`|按空间权限|path `key`|二进制流（或 302 到签名 URL）；浏览器原生请求可用 `kb_access_token` Cookie|
 
 **MediaMeta**：`key`、`url`（访问地址）、`file_name`、`size`、`mime`、`created_at`。
 
