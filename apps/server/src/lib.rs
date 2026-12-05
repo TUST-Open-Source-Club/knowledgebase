@@ -12,6 +12,7 @@ pub mod dto;
 pub mod entities;
 pub mod error;
 pub mod ids;
+pub mod rate_limit;
 pub mod repository;
 pub mod routes;
 pub mod service;
@@ -44,6 +45,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
         tracing::info!("database migrations applied");
     }
 
+    service::maintenance::spawn_cleanup(db.clone());
     let state = AppState::new(db, config.clone());
     let router = app::build_router(state);
     let addr = config.bind_addr();

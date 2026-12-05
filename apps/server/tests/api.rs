@@ -625,6 +625,20 @@ async fn media_upload_and_permission_flow() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
+    // 浏览器原生 <img>/<a> 请求通过 Cookie 携带访问令牌。
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/media/{key}"))
+                .header(header::COOKIE, format!("kb_access_token={alice_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
     let (bob_token, _) = register(&app, "media-bob@example.com").await;
     let response = app
         .clone()
@@ -638,4 +652,82 @@ async fn media_upload_and_permission_flow() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn login_is_rate_limited_per_email() {
+    let app = build_router(test_state().await);
+    let _ = register(&app, "ratelimit@example.com").await;
+
+    for _ in 0..5 {
+        let (status, _) = send(
+            &app,
+            Method::POST,
+            "/api/v1/auth/login",
+            None,
+            Some(json!({ "email": "ratelimit@example.com", "password": "wrong-pass1" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, body) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "ratelimit@example.com", "password": "wrong-pass1" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(body["error"]["code"], "RATE_LIMITED");
+}
+
+#[tokio::test]
+async fn expired_trash_is_cleaned_up() {
+    use chrono::{Duration, Utc};
+    use knowledgebase_server::entities::document;
+    use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+
+    let state = test_state().await;
+    let app = build_router(state.clone());
+    let (token, _) = register(&app, "cleanup@example.com").await;
+    let (_, space) = send(
+        &app,
+        Method::POST,
+        "/api/v1/spaces",
+        Some(&token),
+        Some(json!({ "name": "清理空间" })),
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let (_, doc) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&token),
+        Some(json!({ "title": "过期文档" })),
+    )
+    .await;
+    let doc_id = doc["id"].as_str().unwrap().parse::<i64>().unwrap();
+
+    let model = document::Entity::find_by_id(doc_id)
+        .one(&state.db)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut active: document::ActiveModel = model.into();
+    active.deleted_at = Set(Some((Utc::now() - Duration::days(31)).fixed_offset()));
+    active.update(&state.db).await.unwrap();
+
+    let removed = knowledgebase_server::service::maintenance::cleanup(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(removed, 1);
+    assert!(
+        document::Entity::find_by_id(doc_id)
+            .one(&state.db)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

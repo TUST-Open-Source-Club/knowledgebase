@@ -5,6 +5,7 @@
 pub mod auth;
 pub mod comments;
 pub mod documents;
+pub mod maintenance;
 pub mod media;
 pub mod permissions;
 pub mod search;

@@ -75,6 +75,9 @@ fn cors_layer(origins: &[String]) -> CorsLayer {
             .iter()
             .filter_map(|origin| origin.parse::<HeaderValue>().ok())
             .collect();
-        layer.allow_origin(AllowOrigin::list(allowed))
+        // 允许携带 Cookie，仅用于媒体读取；业务写操作仍要求 Bearer。
+        layer
+            .allow_origin(AllowOrigin::list(allowed))
+            .allow_credentials(true)
     }
 }
