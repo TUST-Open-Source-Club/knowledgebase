@@ -20,7 +20,7 @@
 
 ## 快速开始
 
-前端默认请求 `http://127.0.0.1:8080/api/v1`。后端地址不同时，在根目录 `.env` 设置：
+前端默认请求 `http://localhost:8080/api/v1`。后端地址不同时，复制 `apps/web/.env.example` 为 `apps/web/.env` 并修改：
 
 ```bash
 NUXT_PUBLIC_API_BASE=http://127.0.0.1:8080/api/v1
