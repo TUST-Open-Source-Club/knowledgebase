@@ -398,57 +398,67 @@
 
 <template>
   <div class="markdown-editor" :class="{ 'is-loading': !ready }" @contextmenu="openTableMenu">
-    <div v-if="props.collab && props.docId" class="collab-strip">
-      <span class="live-dot" :class="{ online: collabConnected }" />
-      <span class="live-label">
-        {{ collabConnected ? '实时协作已连接' : '正在连接实时协作…' }}
-      </span>
-      <span v-if="collabError" class="collab-error">{{ collabError }}</span>
-      <span class="peer-list">
-        <span v-for="name in peers" :key="name" class="peer">{{ name }}</span>
-      </span>
-    </div>
-    <div v-if="props.editable" class="editor-tools">
-      <button type="button" title="加粗" @click="runCommand(toggleStrongCommand)">
-        <strong>B</strong>
-      </button>
-      <button type="button" title="无序列表" @click="runCommand(wrapInBulletListCommand)">
-        • 列表
-      </button>
-      <button type="button" title="有序列表" @click="runCommand(wrapInOrderedListCommand)">
-        1. 列表
-      </button>
-      <button type="button" title="插入表格" @click="tableOpen = !tableOpen">▦ 表格</button>
-      <button type="button" title="插入任意 LaTeX 公式" @click="mathOpen = !mathOpen">
-        ƒ 公式
-      </button>
-      <button type="button" title="粘贴 Markdown 表格或公式" @click="markdownOpen = !markdownOpen">
-        MD
-      </button>
-    </div>
-    <div v-if="tableOpen && props.editable" class="insert-panel">
-      <span>表格</span>
-      <label>列 <input v-model.number="tableCols" type="number" min="1" max="12" /></label>
-      <label>行 <input v-model.number="tableRows" type="number" min="1" max="50" /></label>
-      <button type="button" @click="applyInsertTable">插入</button>
-      <button type="button" @click="tableOpen = false">取消</button>
-    </div>
-    <div v-if="mathOpen && props.editable" class="insert-panel math-panel">
-      <span>LaTeX</span>
-      <textarea v-model="mathDraft" rows="2" placeholder="\frac{1}{2}、$x^2$ 或 $$a^2+b^2=c^2$$" />
-      <label class="display-toggle"><input v-model="mathDisplay" type="checkbox" /> 块级</label>
-      <button type="button" @click="applyInsertMath">插入</button>
-      <button type="button" @click="mathOpen = false">取消</button>
-    </div>
-    <div v-if="markdownOpen && props.editable" class="markdown-insert">
-      <textarea
-        v-model="markdownDraft"
-        rows="4"
-        placeholder="粘贴 Markdown 表格或 LaTeX 公式，例如：&#10;| 名称 | 说明 |&#10;| --- | --- |&#10;| A | B |&#10;&#10;或 $E=mc^2$ / $$a^2+b^2=c^2$$"
-      />
-      <div>
-        <button type="button" class="insert-primary" @click="insertMarkdown">插入</button>
-        <button type="button" @click="markdownOpen = false">取消</button>
+    <div v-if="props.editable || (props.collab && props.docId)" class="editor-topbar">
+      <div v-if="props.collab && props.docId" class="collab-strip">
+        <span class="live-dot" :class="{ online: collabConnected }" />
+        <span class="live-label">
+          {{ collabConnected ? '实时协作已连接' : '正在连接实时协作…' }}
+        </span>
+        <span v-if="collabError" class="collab-error">{{ collabError }}</span>
+        <span class="peer-list">
+          <span v-for="name in peers" :key="name" class="peer">{{ name }}</span>
+        </span>
+      </div>
+      <div v-if="props.editable" class="editor-tools">
+        <button type="button" title="加粗" @click="runCommand(toggleStrongCommand)">
+          <strong>B</strong>
+        </button>
+        <button type="button" title="无序列表" @click="runCommand(wrapInBulletListCommand)">
+          • 列表
+        </button>
+        <button type="button" title="有序列表" @click="runCommand(wrapInOrderedListCommand)">
+          1. 列表
+        </button>
+        <button type="button" title="插入表格" @click="tableOpen = !tableOpen">▦ 表格</button>
+        <button type="button" title="插入任意 LaTeX 公式" @click="mathOpen = !mathOpen">
+          ƒ 公式
+        </button>
+        <button
+          type="button"
+          title="粘贴 Markdown 表格或公式"
+          @click="markdownOpen = !markdownOpen"
+        >
+          MD
+        </button>
+      </div>
+      <div v-if="tableOpen && props.editable" class="insert-panel">
+        <span>表格</span>
+        <label>列 <input v-model.number="tableCols" type="number" min="1" max="12" /></label>
+        <label>行 <input v-model.number="tableRows" type="number" min="1" max="50" /></label>
+        <button type="button" @click="applyInsertTable">插入</button>
+        <button type="button" @click="tableOpen = false">取消</button>
+      </div>
+      <div v-if="mathOpen && props.editable" class="insert-panel math-panel">
+        <span>LaTeX</span>
+        <textarea
+          v-model="mathDraft"
+          rows="2"
+          placeholder="\frac{1}{2}、$x^2$ 或 $$a^2+b^2=c^2$$"
+        />
+        <label class="display-toggle"><input v-model="mathDisplay" type="checkbox" /> 块级</label>
+        <button type="button" @click="applyInsertMath">插入</button>
+        <button type="button" @click="mathOpen = false">取消</button>
+      </div>
+      <div v-if="markdownOpen && props.editable" class="markdown-insert">
+        <textarea
+          v-model="markdownDraft"
+          rows="4"
+          placeholder="粘贴 Markdown 表格或 LaTeX 公式，例如：&#10;| 名称 | 说明 |&#10;| --- | --- |&#10;| A | B |&#10;&#10;或 $E=mc^2$ / $$a^2+b^2=c^2$$"
+        />
+        <div>
+          <button type="button" class="insert-primary" @click="insertMarkdown">插入</button>
+          <button type="button" @click="markdownOpen = false">取消</button>
+        </div>
       </div>
     </div>
     <Milkdown />
@@ -480,22 +490,35 @@
     min-height: 24rem;
   }
 
+  .editor-topbar {
+    position: sticky;
+    z-index: 20;
+    top: 62px;
+    padding: 0.9rem 1.4rem 0.55rem;
+    margin: -1.4rem -1.4rem 0.8rem;
+    border-bottom: 1px solid #f1eee9;
+    border-radius: 1.2rem 1.2rem 0 0;
+    background: rgb(255 255 255 / 96%);
+    backdrop-filter: blur(10px);
+  }
+
   .collab-strip {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.45rem;
-    padding: 0 0 0.85rem;
-    margin-bottom: 0.6rem;
-    border-bottom: 1px solid #f1eee9;
+    padding: 0 0 0.7rem;
+    margin-bottom: 0.5rem;
+    border-bottom: 1px solid #f3f1ec;
     color: #9ca0a8;
     font-size: 0.68rem;
   }
 
   .editor-tools {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.3rem;
-    padding: 0 0 0.6rem;
+    padding: 0;
   }
 
   .editor-tools button {
