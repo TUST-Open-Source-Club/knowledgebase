@@ -12,6 +12,9 @@ mod m20261206_000009_create_media;
 mod m20261206_000010_add_document_sort_order;
 mod m20261206_000011_create_share_links;
 mod m20261206_000012_create_audit_logs;
+mod m20261206_000013_create_site_settings;
+mod m20261206_000014_add_user_site_admin;
+mod m20261206_000015_add_site_registration_flag;
 
 pub struct Migrator;
 
@@ -31,6 +34,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_000010_add_document_sort_order::Migration),
             Box::new(m20261206_000011_create_share_links::Migration),
             Box::new(m20261206_000012_create_audit_logs::Migration),
+            Box::new(m20261206_000013_create_site_settings::Migration),
+            Box::new(m20261206_000014_add_user_site_admin::Migration),
+            Box::new(m20261206_000015_add_site_registration_flag::Migration),
         ]
     }
 }

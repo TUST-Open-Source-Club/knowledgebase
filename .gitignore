@@ -32,3 +32,6 @@ coverage/
 
 # 本地 Cargo home（沙箱 / 离线构建）
 .cargo-home/
+
+# 本地数据库与媒体文件
+data/

@@ -41,6 +41,7 @@ urlencoding = "2"
 yrs-axum = "0.8.2"
 yrs = "0.18.2"
 futures-util = "0.3"
+calamine = "0.39.0"
 
 [dev-dependencies]
 http-body-util = "0.1"

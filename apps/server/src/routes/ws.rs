@@ -60,7 +60,7 @@ async fn connect(
     let user_id = state.collab.consume_ticket(&query.ticket, doc_id).await?;
     let (document, _) = permissions::document_for_member(state.db(), doc_id, user_id).await?;
     permissions::require_role(state.db(), document.space_id, user_id, SpaceRole::Editor).await?;
-    let room = state.collab.room(&document).await?;
+    let room = state.collab.room(doc_id).await?;
 
     Ok(ws.on_upgrade(move |socket| peer(socket, room)))
 }

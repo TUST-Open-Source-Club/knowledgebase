@@ -45,10 +45,12 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
         db::migrate(&db).await.context("执行数据库迁移失败")?;
         tracing::info!("database migrations applied");
     }
+    service::site::ensure_admin(&db)
+        .await
+        .context("初始化站点管理员失败")?;
 
     service::maintenance::spawn_cleanup(db.clone());
     let state = AppState::new(db, config.clone());
-    collab::spawn_persistence(state.db.clone(), state.collab.clone());
     let router = app::build_router(state);
     let addr = config.bind_addr();
 

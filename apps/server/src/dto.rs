@@ -38,6 +38,7 @@ pub struct UserDto {
     pub name: String,
     pub avatar_url: String,
     pub totp_enabled: bool,
+    pub is_site_admin: bool,
     pub created_at: String,
 }
 
@@ -54,6 +55,7 @@ impl UserDto {
             name: model.name.clone(),
             avatar_url: model.avatar_url.clone(),
             totp_enabled: model.totp_enabled,
+            is_site_admin: model.is_site_admin,
             created_at: format_time(&model.created_at),
         }
     }
@@ -298,6 +300,55 @@ impl<T> PageResult<T> {
     }
 }
 
+/// 站点身份配置。
+#[derive(Debug, Clone, Serialize)]
+pub struct SiteSettingsDto {
+    pub site_name: String,
+    pub site_short_name: String,
+    pub site_subtitle: String,
+    pub site_description: String,
+    pub logo_url: String,
+    pub creator_name: String,
+    pub creator_url: String,
+    pub footer_text: String,
+    pub contact_email: String,
+    pub allow_registration: bool,
+    pub updated_at: String,
+}
+
+impl From<&crate::entities::site_settings::Model> for SiteSettingsDto {
+    fn from(model: &crate::entities::site_settings::Model) -> Self {
+        Self {
+            site_name: model.site_name.clone(),
+            site_short_name: model.site_short_name.clone(),
+            site_subtitle: model.site_subtitle.clone(),
+            site_description: model.site_description.clone(),
+            logo_url: model.logo_url.clone(),
+            creator_name: model.creator_name.clone(),
+            creator_url: model.creator_url.clone(),
+            footer_text: model.footer_text.clone(),
+            contact_email: model.contact_email.clone(),
+            allow_registration: model.allow_registration,
+            updated_at: format_time(&model.updated_at),
+        }
+    }
+}
+
+/// 站点身份更新输入。
+#[derive(Debug, Deserialize)]
+pub struct UpdateSiteSettingsInput {
+    pub site_name: Option<String>,
+    pub site_short_name: Option<String>,
+    pub site_subtitle: Option<String>,
+    pub site_description: Option<String>,
+    pub logo_url: Option<String>,
+    pub creator_name: Option<String>,
+    pub creator_url: Option<String>,
+    pub footer_text: Option<String>,
+    pub contact_email: Option<String>,
+    pub allow_registration: Option<bool>,
+}
+
 /// 注册输入。
 #[derive(Debug, Deserialize)]
 pub struct RegisterInput {
@@ -417,6 +468,8 @@ pub struct PatchDocumentInput {
 #[derive(Debug, Deserialize)]
 pub struct PutContentInput {
     pub content: String,
+    /// 是否生成历史版本；自动保存 / 协作回写可设为 false。
+    pub create_version: Option<bool>,
 }
 
 /// 局部更新输入。
@@ -424,6 +477,8 @@ pub struct PutContentInput {
 pub struct PatchContentInput {
     pub base_rev: i64,
     pub ops: Vec<ContentOp>,
+    /// 是否生成历史版本；自动保存可设为 false。
+    pub create_version: Option<bool>,
 }
 
 /// 局部更新操作。
@@ -495,6 +550,116 @@ pub struct PublicDocumentDto {
 pub struct PublicSpaceDto {
     pub space: SpaceDto,
     pub documents: Vec<DocumentMetaDto>,
+}
+
+/// 站点管理员看到的用户信息。
+#[derive(Debug, Clone, Serialize)]
+pub struct AdminUserDto {
+    pub id: String,
+    pub email: String,
+    pub name: String,
+    pub avatar_url: String,
+    pub totp_enabled: bool,
+    pub is_disabled: bool,
+    pub is_site_admin: bool,
+    pub created_at: String,
+}
+
+impl From<&crate::entities::user::Model> for AdminUserDto {
+    fn from(model: &crate::entities::user::Model) -> Self {
+        Self {
+            id: model.id.to_string(),
+            email: model.email.clone(),
+            name: model.name.clone(),
+            avatar_url: model.avatar_url.clone(),
+            totp_enabled: model.totp_enabled,
+            is_disabled: model.is_disabled,
+            is_site_admin: model.is_site_admin,
+            created_at: format_time(&model.created_at),
+        }
+    }
+}
+
+/// 手工创建账号输入。
+#[derive(Debug, Deserialize)]
+pub struct AdminCreateUserInput {
+    pub email: String,
+    pub name: String,
+    pub password: Option<String>,
+    pub is_site_admin: Option<bool>,
+}
+
+/// 账号管理更新输入。
+#[derive(Debug, Deserialize)]
+pub struct AdminUpdateUserInput {
+    pub name: Option<String>,
+    pub is_disabled: Option<bool>,
+    pub is_site_admin: Option<bool>,
+}
+
+/// 账号列表 query。
+#[derive(Debug, Deserialize)]
+pub struct AdminUserQuery {
+    pub q: Option<String>,
+    pub page: Option<u32>,
+    pub page_size: Option<u32>,
+}
+
+impl AdminUserQuery {
+    pub fn page_query(&self) -> PageQuery {
+        PageQuery {
+            page: self.page,
+            page_size: self.page_size,
+        }
+    }
+}
+
+/// 手工创建账号结果；临时密码只返回一次。
+#[derive(Debug, Clone, Serialize)]
+pub struct CreatedUserDto {
+    pub user: AdminUserDto,
+    pub temporary_password: Option<String>,
+}
+
+/// 重置密码结果。
+#[derive(Debug, Clone, Serialize)]
+pub struct ResetPasswordDto {
+    pub password: String,
+}
+
+/// 批量导入错误。
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportErrorDto {
+    pub row: u32,
+    pub email: String,
+    pub message: String,
+}
+
+/// 批量导入结果。
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportUsersResult {
+    pub created: u32,
+    pub skipped: u32,
+    pub errors: Vec<ImportErrorDto>,
+    pub temporary_passwords: Vec<TemporaryPasswordDto>,
+}
+
+/// 批量导入生成的临时密码。
+#[derive(Debug, Clone, Serialize)]
+pub struct TemporaryPasswordDto {
+    pub email: String,
+    pub password: String,
+}
+
+/// 公开空间摘要（首页探索列表）。
+#[derive(Debug, Clone, Serialize)]
+pub struct PublicSpaceSummary {
+    pub token: String,
+    pub space_id: String,
+    pub name: String,
+    pub description: String,
+    pub doc_count: i64,
+    pub updated_at: String,
 }
 
 /// 审计日志。

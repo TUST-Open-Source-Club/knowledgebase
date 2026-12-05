@@ -245,6 +245,7 @@ fn placeholder_user(id: i64) -> user::Model {
         totp_enabled: false,
         is_disabled: false,
         token_version: 0,
+        is_site_admin: false,
         created_at: Utc::now().fixed_offset(),
         updated_at: Utc::now().fixed_offset(),
     }

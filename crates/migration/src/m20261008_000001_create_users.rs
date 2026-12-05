@@ -96,4 +96,5 @@ pub enum Users {
     TokenVersion,
     CreatedAt,
     UpdatedAt,
+    IsSiteAdmin,
 }

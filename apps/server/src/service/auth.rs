@@ -2,7 +2,8 @@
 
 use chrono::{Duration, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
+    TransactionTrait,
 };
 
 use crate::auth;
@@ -26,6 +27,13 @@ pub async fn register(
     input: RegisterInput,
     user_agent: Option<String>,
 ) -> AppResult<AuthResponse> {
+    let site = crate::service::site::get(state.db()).await?;
+    if !site.allow_registration {
+        return Err(AppError::Forbidden(
+            "站点已关闭公开注册，请联系管理员创建账号".to_owned(),
+        ));
+    }
+
     let email = validation::email(&input.email)?;
     validation::password(&input.password)?;
     let name = validation::name(&input.name)?;
@@ -42,6 +50,11 @@ pub async fn register(
     let now = Utc::now().fixed_offset();
     let password_hash = crypto::hash_password(&input.password)?;
     let user_id = ids::next_id();
+    let is_site_admin = user::Entity::find()
+        .filter(user::Column::IsSiteAdmin.eq(true))
+        .count(state.db())
+        .await?
+        == 0;
     let model = user::ActiveModel {
         id: Set(user_id),
         email: Set(email),
@@ -52,6 +65,7 @@ pub async fn register(
         totp_enabled: Set(false),
         is_disabled: Set(false),
         token_version: Set(0),
+        is_site_admin: Set(is_site_admin),
         created_at: Set(now),
         updated_at: Set(now),
     }

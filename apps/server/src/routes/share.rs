@@ -2,13 +2,15 @@
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, post},
 };
 
 use crate::auth::CurrentUser;
-use crate::dto::{PublicDocumentDto, PublicSpaceDto, ShareLinkDto};
+use crate::dto::{
+    PageQuery, PageResult, PublicDocumentDto, PublicSpaceDto, PublicSpaceSummary, ShareLinkDto,
+};
 use crate::error::AppResult;
 use crate::ids;
 use crate::service;
@@ -28,6 +30,7 @@ pub fn space_router() -> Router<AppState> {
 pub fn public_router() -> Router<AppState> {
     Router::new()
         .route("/documents/{token}", get(public_document))
+        .route("/spaces", get(public_spaces))
         .route("/spaces/{token}", get(public_space))
         .route(
             "/spaces/{token}/documents/{doc_id}",
@@ -75,6 +78,13 @@ async fn revoke_space(
     let space_id = ids::parse_id(&id, "id")?;
     service::share::revoke_space_share(&state, user.id, space_id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn public_spaces(
+    State(state): State<AppState>,
+    Query(query): Query<PageQuery>,
+) -> AppResult<Json<PageResult<PublicSpaceSummary>>> {
+    Ok(Json(service::share::public_spaces(&state, &query).await?))
 }
 
 async fn public_document(

@@ -9,17 +9,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex, RwLock};
+use yrs::Doc;
 use yrs::sync::Awareness;
-use yrs::types::{GetString, Text};
-use yrs::{Doc, Transact};
 use yrs_axum::broadcast::BroadcastGroup;
 
-use chrono::Utc;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
-
-use crate::entities::document;
 use crate::error::{AppError, AppResult};
-use crate::service::documents;
 
 /// 一次性 WebSocket 票据，30 秒内有效。
 #[derive(Debug)]
@@ -44,39 +38,20 @@ impl CollabHub {
         }
     }
 
-    /// 取出或创建文档房间，并用数据库中的 Markdown 初始化 Y.Text。
-    pub async fn room(&self, document: &document::Model) -> AppResult<Arc<BroadcastGroup>> {
+    /// 取出或创建文档房间。
+    ///
+    /// Y.Doc 由客户端 Milkdown collab 插件用当前 Markdown 初始化，服务端只负责
+    /// 广播 Yjs 更新与 awareness；正文通过 REST 自动保存回数据库。
+    pub async fn room(&self, doc_id: i64) -> AppResult<Arc<BroadcastGroup>> {
         let mut rooms = self.rooms.lock().await;
-        if let Some(room) = rooms.get(&document.id) {
+        if let Some(room) = rooms.get(&doc_id) {
             return Ok(room.clone());
         }
 
-        let doc = Doc::new();
-        {
-            let text = doc.get_or_insert_text("markdown");
-            let mut txn = doc.transact_mut();
-            text.insert(&mut txn, 0, &document.content);
-        }
-        let awareness = Arc::new(RwLock::new(Awareness::new(doc)));
+        let awareness = Arc::new(RwLock::new(Awareness::new(Doc::new())));
         let group = Arc::new(BroadcastGroup::new(awareness, 64).await);
-        rooms.insert(document.id, group.clone());
+        rooms.insert(doc_id, group.clone());
         Ok(group)
-    }
-
-    /// 当前活跃房间的文档 ID 列表。
-    pub async fn room_ids(&self) -> Vec<i64> {
-        self.rooms.lock().await.keys().copied().collect()
-    }
-
-    /// 读取某个房间当前的 Markdown 文本。
-    pub async fn text(&self, doc_id: i64) -> Option<String> {
-        let rooms = self.rooms.lock().await;
-        let room = rooms.get(&doc_id)?;
-        let awareness = room.awareness().read().await;
-        let doc = awareness.doc();
-        let text = doc.get_or_insert_text("markdown");
-        let txn = doc.transact();
-        Some(text.get_string(&txn))
     }
 
     /// 签发一次性票据。
@@ -119,71 +94,4 @@ impl Default for CollabHub {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// 每 30 秒把活跃房间的 Y.Text 回写数据库，生成协作版本。
-pub fn spawn_persistence(db: DatabaseConnection, hub: Arc<CollabHub>) {
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(30));
-        loop {
-            interval.tick().await;
-            for doc_id in hub.room_ids().await {
-                let Some(text) = hub.text(doc_id).await else {
-                    continue;
-                };
-                if let Err(error) = persist(&db, doc_id, text).await {
-                    tracing::error!(%error, doc_id, "persist collaborative content failed");
-                }
-            }
-        }
-    });
-}
-
-async fn persist(db: &DatabaseConnection, doc_id: i64, text: String) -> AppResult<()> {
-    let Some(document) = document::Entity::find_by_id(doc_id)
-        .one(db)
-        .await?
-        .filter(|document| document.deleted_at.is_none())
-    else {
-        return Ok(());
-    };
-    if document.content == text {
-        return Ok(());
-    }
-
-    let now = Utc::now().fixed_offset();
-    let txn = db.begin().await?;
-    let updated = document::Entity::update_many()
-        .col_expr(
-            document::Column::Content,
-            sea_orm::sea_query::Expr::value(text),
-        )
-        .col_expr(
-            document::Column::Revision,
-            sea_orm::sea_query::Expr::value(document.revision + 1),
-        )
-        .col_expr(
-            document::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(now),
-        )
-        .filter(document::Column::Id.eq(doc_id))
-        .filter(document::Column::Revision.eq(document.revision))
-        .filter(document::Column::DeletedAt.is_null())
-        .exec(&txn)
-        .await?;
-    if updated.rows_affected == 0 {
-        txn.rollback().await?;
-        return Ok(());
-    }
-    let model = crate::service::permissions::find_active_document(&txn, doc_id).await?;
-    documents::insert_version(
-        &txn,
-        &model,
-        model.updated_by,
-        Some("实时协作自动保存".to_owned()),
-        now,
-    )
-    .await?;
-    txn.commit().await?;
-    Ok(())
 }

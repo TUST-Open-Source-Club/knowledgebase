@@ -54,6 +54,11 @@ pub fn random_hex(n: usize) -> String {
     hex::encode(bytes)
 }
 
+/// 生成满足「至少 8 位、含字母与数字」规则的临时密码。
+pub fn random_password() -> String {
+    format!("Kb{}!{}", random_hex(4), random_hex(4))
+}
+
 /// 生成 TOTP 密钥：20 字节随机数，base32（无 padding）编码。
 pub fn generate_totp_secret() -> String {
     let mut bytes = [0_u8; 20];

@@ -230,7 +230,9 @@ pub async fn put_content(
     active.updated_by = Set(user_id);
     active.updated_at = Set(now);
     let updated = active.update(&txn).await?;
-    insert_version(&txn, &updated, user_id, None, now).await?;
+    if input.create_version.unwrap_or(true) {
+        insert_version(&txn, &updated, user_id, None, now).await?;
+    }
     txn.commit().await?;
 
     let updated_by = user_by_id(state, user_id).await?;
@@ -288,7 +290,9 @@ pub async fn patch_content(
     }
 
     let updated_model = permissions::find_active_document(&txn, doc_id).await?;
-    insert_version(&txn, &updated_model, user_id, None, now).await?;
+    if input.create_version.unwrap_or(true) {
+        insert_version(&txn, &updated_model, user_id, None, now).await?;
+    }
     txn.commit().await?;
 
     Ok(RevisionResponse {

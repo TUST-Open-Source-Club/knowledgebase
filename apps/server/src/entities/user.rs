@@ -24,6 +24,8 @@ pub struct Model {
     pub is_disabled: bool,
     /// 修改密码时 +1，使此前签发的 Token 全部失效。
     pub token_version: i32,
+    /// 站点管理员：可编辑站点名称、Logo、创建者等身份信息。
+    pub is_site_admin: bool,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

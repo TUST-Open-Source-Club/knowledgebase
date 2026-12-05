@@ -5,6 +5,7 @@ use serde_json::json;
 
 use crate::state::AppState;
 
+pub mod admin;
 pub mod audit;
 pub mod auth;
 pub mod comments;
@@ -13,6 +14,7 @@ pub mod health;
 pub mod media;
 pub mod search;
 pub mod share;
+pub mod site;
 pub mod spaces;
 pub mod users;
 pub mod ws;
@@ -38,6 +40,8 @@ pub fn api_router() -> Router<AppState> {
         .nest("/media", media::router())
         .nest("/search", search::router())
         .nest("/public", share::public_router())
+        .nest("/site", site::router())
+        .nest("/admin", admin::router())
         .nest("/ws", ws::router())
 }
 

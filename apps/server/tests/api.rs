@@ -824,6 +824,10 @@ async fn tree_share_and_audit_flow() {
     .await;
     assert_eq!(status, StatusCode::OK, "{space_share}");
     let space_token = space_share["token"].as_str().unwrap().to_owned();
+    let (status, public_list) = send(&app, Method::GET, "/api/v1/public/spaces", None, None).await;
+    assert_eq!(status, StatusCode::OK, "{public_list}");
+    assert!(public_list["total"].as_i64().unwrap() >= 1);
+
     let (status, public_space) = send(
         &app,
         Method::GET,
@@ -987,4 +991,273 @@ async fn websocket_ticket_requires_editor() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test]
+async fn site_identity_is_customizable_by_site_admin() {
+    let app = build_router(test_state().await);
+    let (admin_token, _) = register(&app, "siteadmin@example.com").await;
+
+    let (status, me) = send(
+        &app,
+        Method::GET,
+        "/api/v1/auth/me",
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["is_site_admin"], true);
+
+    let (status, site) = send(&app, Method::GET, "/api/v1/site", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(site["site_name"], "天穹 KnowledgeBase");
+
+    let (status, updated) = send(
+        &app,
+        Method::PATCH,
+        "/api/v1/site",
+        Some(&admin_token),
+        Some(json!({
+            "site_name": "自定义知识库",
+            "site_short_name": "自定义",
+            "creator_name": "自定义协会",
+            "footer_text": "自定义页脚"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["site_name"], "自定义知识库");
+    assert_eq!(updated["creator_name"], "自定义协会");
+
+    let (_, anonymous) = send(&app, Method::GET, "/api/v1/site", None, None).await;
+    assert_eq!(anonymous["site_name"], "自定义知识库");
+
+    let (user_token, _) = register(&app, "normaluser@example.com").await;
+    let (status, _) = send(
+        &app,
+        Method::PATCH,
+        "/api/v1/site",
+        Some(&user_token),
+        Some(json!({ "site_name": "越权修改" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn site_admin_can_manage_accounts_and_close_registration() {
+    let app = build_router(test_state().await);
+    let (admin_token, _) = register(&app, "accounts-admin@example.com").await;
+    let (normal_token, _) = register(&app, "accounts-normal@example.com").await;
+
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        "/api/v1/admin/users",
+        Some(&normal_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, created) = send(
+        &app,
+        Method::POST,
+        "/api/v1/admin/users",
+        Some(&admin_token),
+        Some(json!({
+            "email": "manual@example.com",
+            "name": "手工账号",
+            "password": "Passw0rd!"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let manual_id = created["user"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(created["user"]["is_disabled"], false);
+
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "manual@example.com", "password": "Passw0rd!" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, disabled) = send(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/admin/users/{manual_id}"),
+        Some(&admin_token),
+        Some(json!({ "is_disabled": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{disabled}");
+    assert_eq!(disabled["is_disabled"], true);
+
+    let (status, body) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "manual@example.com", "password": "Passw0rd!" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"]["code"], "ACCOUNT_DISABLED");
+
+    let (status, reset) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/admin/users/{manual_id}/reset-password"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reset}");
+    let temp = reset["password"].as_str().unwrap().to_owned();
+    assert!(temp.len() >= 8);
+
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "manual@example.com", "password": temp })),
+    )
+    .await;
+    // 账号仍被禁用，但密码已更新；重新启用后即可登录。
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _) = send(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/admin/users/{manual_id}"),
+        Some(&admin_token),
+        Some(json!({ "is_disabled": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "manual@example.com", "password": temp })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, closed) = send(
+        &app,
+        Method::PATCH,
+        "/api/v1/site",
+        Some(&admin_token),
+        Some(json!({ "allow_registration": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{closed}");
+    assert_eq!(closed["allow_registration"], false);
+
+    let (status, body) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/register",
+        None,
+        Some(json!({
+            "email": "blocked@example.com",
+            "password": "Passw0rd!",
+            "name": "被阻止"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test]
+async fn autosave_does_not_create_versions() {
+    let app = build_router(test_state().await);
+    let (token, _) = register(&app, "versions@example.com").await;
+    let (_, space) = send(
+        &app,
+        Method::POST,
+        "/api/v1/spaces",
+        Some(&token),
+        Some(json!({ "name": "版本空间" })),
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let (_, doc) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&token),
+        Some(json!({ "title": "版本文档" })),
+    )
+    .await;
+    let doc_id = doc["id"].as_str().unwrap().to_owned();
+
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/documents/{doc_id}/content"),
+        Some(&token),
+        Some(json!({ "content": "auto 1", "create_version": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, versions) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/documents/{doc_id}/versions"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(versions["total"], 0);
+
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/documents/{doc_id}/content"),
+        Some(&token),
+        Some(json!({ "content": "manual", "create_version": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, versions) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/documents/{doc_id}/versions"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(versions["total"], 1);
+
+    let (status, _) = send(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/documents/{doc_id}/content"),
+        Some(&token),
+        Some(json!({
+            "base_rev": 2,
+            "create_version": false,
+            "ops": [{ "type": "insert", "pos": 0, "text": "x" }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, versions) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/documents/{doc_id}/versions"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(versions["total"], 1);
 }
