@@ -39,14 +39,29 @@ export function getRefreshToken(): string | null {
   return storage()?.getItem(REFRESH_TOKEN_KEY) ?? null;
 }
 
+const ACCESS_COOKIE = 'kb_access_token';
+
+function setCookie(name: string, value: string, maxAgeSeconds: number): void {
+  if (typeof document === 'undefined') return;
+  document.cookie = `${name}=${encodeURIComponent(value)}; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
+}
+
+function deleteCookie(name: string): void {
+  if (typeof document === 'undefined') return;
+  document.cookie = `${name}=; Path=/; SameSite=Lax; Max-Age=0`;
+}
+
 export function setTokens(tokens: Pick<AuthTokens, 'access_token' | 'refresh_token'>): void {
   storage()?.setItem(ACCESS_TOKEN_KEY, tokens.access_token);
   storage()?.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token);
+  // 媒体 <img>/<a> 无法附加 Authorization 头，用 Cookie 提供只读访问。
+  setCookie(ACCESS_COOKIE, tokens.access_token, 2 * 60 * 60);
 }
 
 export function clearTokens(): void {
   storage()?.removeItem(ACCESS_TOKEN_KEY);
   storage()?.removeItem(REFRESH_TOKEN_KEY);
+  deleteCookie(ACCESS_COOKIE);
 }
 
 let refreshPromise: Promise<boolean> | null = null;
@@ -58,6 +73,7 @@ async function refreshTokens(): Promise<boolean> {
     if (!refreshToken) return false;
     const response = await fetch(`${API_BASE}/auth/refresh`, {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken }),
     });
@@ -114,6 +130,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
 
   const response = await fetch(`${API_BASE}${path}`, {
     method,
+    credentials: 'include',
     headers,
     body: payload,
   });
@@ -138,4 +155,13 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
 
 export function apiUrl(path: string): string {
   return `${API_BASE}${path}`;
+}
+
+/// API 服务的源（用于把 `/api/v1/media/...` 转成可直接放进 Markdown 的绝对地址）。
+export function apiOrigin(): string {
+  try {
+    return new URL(API_BASE).origin;
+  } catch {
+    return '';
+  }
 }
