@@ -60,7 +60,8 @@ NNNN-kebab-case-title.md
 
 ## 相关文档
 
+- 产品需求：[`docs/prd.md`](../prd.md)
 - 架构设计：[`docs/architecture.md`](../architecture.md)
 - 开发指南：[`docs/development.md`](../development.md)
-- 接口设计：[`docs/api.md`](../api.md)
+- 接口契约：[`docs/api.md`](../api.md)
 - 前端架构决策：[`apps/web/docs/adr/`](../../apps/web/docs/adr/)（Nuxt 侧保持独立记录）

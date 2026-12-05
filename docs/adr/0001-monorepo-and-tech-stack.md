@@ -6,7 +6,7 @@
 
 ## 背景
 
-本项目要做一套面向天津科技大学开放原子开源协会的「类语雀」知识库：空间、文档、目录、历史版本、权限与协作编辑缺一不可。项目由社团同学长期接力维护，参与者多为刚入门的开发者，因此工程结构必须同时满足三点：
+本项目要做一套面向天津科技大学开放原子开源协会的「类语雀」知识库：空间、文档、历史版本与权限是 P0 核心，树形目录与协作编辑为 P2。项目由社团同学长期接力维护，参与者多为刚入门的开发者，因此工程结构必须同时满足三点：
 
 1. **一眼能看懂**：新人克隆仓库后，知道前端、后端、数据库分别在哪里。
 2. **改得动**：前端和后端可以独立演进，但不至于拆成多个仓库后版本对不齐。
@@ -64,7 +64,7 @@ tustosc-knowledgebase/
 ### 正面结果
 
 - 一个仓库、一次 clone 即可参与全栈开发，新人上手路径清晰。
-- 前后端接口约定（`docs/api.md`）和数据库结构（`crates/migration`）在同一处演进，评审时能看到完整变更。
+- 产品需求基线（`docs/prd.md`）、接口契约（`docs/api.md`）与数据库结构（`crates/migration`）在同一处演进，评审时能看到完整变更。
 - 根 `Cargo.toml` 使用 virtual workspace，新增 Rust crate 不需要改动 `apps/server` 的依赖结构。
 - 前端的 `knowledgebase-web` 通过 pnpm workspace 管理，实现与 `apps/web` 原有 Nuxt 工程无缝衔接。
 
@@ -80,5 +80,5 @@ tustosc-knowledgebase/
 - 前端包名固定为 `knowledgebase-web`，后端 crate 名为 `knowledgebase-server`，迁移 crate 名为 `knowledgebase-migration`。
 - 不新增第三方前端包管理器（npm / yarn / bun）；根目录只允许 pnpm。
 - Rust 代码统一使用 `cargo fmt`、`cargo clippy`，提交前必须通过；具体命令见 `docs/development.md`。
-- 后端分层与模块边界见 `docs/architecture.md`；接口约定见 `docs/api.md`。
+- 后端分层与模块边界见 `docs/architecture.md`；产品范围与优先级见 `docs/prd.md`，接口契约见 `docs/api.md`。
 - 本决策的回滚成本较高（拆仓需要迁移历史），若未来团队规模显著扩大，可另立 ADR 讨论按包拆仓。

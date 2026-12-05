@@ -5,26 +5,30 @@
 [![CI](https://github.com/TUST-Open-Source-Club/knowledgebase/actions/workflows/ci.yml/badge.svg)](https://github.com/TUST-Open-Source-Club/knowledgebase/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
-> **当前阶段**：后端骨架已完成（配置、数据库、迁移、错误模型、中间件、健康检查、7 张表的实体），业务接口正在按 [`docs/api.md`](docs/api.md) 的规划逐步实现。本文档会随代码同步更新。
+> **当前阶段**：后端骨架已完成（配置、数据库、迁移、错误模型、中间件、健康检查、7 张表的实体），业务接口正在按 [`docs/api.md`](docs/api.md) 的契约逐步实现。产品范围与优先级以 [`docs/prd.md`](docs/prd.md) 为准，本文档会随代码同步更新。
 
 ## 项目目标
 
-- **类语雀的核心闭环**：空间 → 目录 → 文档 → 历史版本，权限按空间粒度控制。
-- **多人协作不丢数据**：乐观锁（`documents.revision`）+ 每次保存生成版本快照，冲突有明确提示。
+- **类语雀的核心闭环**：空间 → 文档 → 历史版本，权限按空间粒度控制；v1 文档在空间内平铺，目录树为 P2。
+- **多人协作不丢数据**：乐观锁（`documents.revision`）+ 每次保存生成版本快照，冲突返回 409 并给出服务端最新版本号。
 - **对新人友好的工程样板**：目录边界清晰、中文注释、文档与代码同步，Rust 初学者也能参与。
 - **本地零门槛**：Docker 一键起数据库，或直接用 SQLite 单文件运行。
 
 ## 功能概览
 
-| 能力 | 状态 |
-| --- | --- |
-| 用户注册 / 登录 / TOTP 两步验证 / 刷新令牌轮换 | 数据表已实现，接口规划中 |
-| 知识空间与成员角色（OWNER / ADMIN / EDITOR / VIEWER） | 数据表已实现，接口规划中 |
-| 文档 CRUD、Markdown 编辑、乐观锁保存 | 数据表已实现，接口规划中 |
-| 历史版本快照、查看、回滚 | 数据表已实现，接口规划中 |
-| 回收站（软删除）、目录树 | 字段已预留 |
-| 健康检查 `/healthz`、`/readyz` | ✅ 已实现 |
-| 搜索、评论、实时协作、附件 | 规划中（P1 / P2） |
+| 能力 | 优先级 | 状态 |
+| --- | --- | --- |
+| 邮箱注册 / 登录 / 登出、TOTP 两步验证、刷新令牌轮换 | P0 | 数据表已实现，接口规划中 |
+| 个人资料（昵称、头像） | P0 | 字段已实现，接口规划中 |
+| 知识空间与成员角色（OWNER / ADMIN / EDITOR / VIEWER） | P0 | 数据表已实现，接口规划中 |
+| 文档 CRUD、Markdown 编辑、乐观锁保存 | P0 | 数据表已实现，接口规划中 |
+| 自动保存 + 手动保存、每次保存生成版本 | P0 | 接口规划中 |
+| 历史版本快照、查看、diff、回滚 | P0 | 数据表已实现，接口规划中 |
+| 权限控制（服务端角色鉴权、不可见资源 404） | P0 | 规划中 |
+| 软删除 / 回收站 | P0 / P1 | `deleted_at` 已实现；回收站列表与还原规划中 |
+| 评论、媒体附件、全文搜索 | P1 | 规划中 |
+| 实时协作、公开分享、操作审计、树形目录 | P2 | 规划中 |
+| 健康检查 `/healthz`、`/readyz` | P0 | ✅ 已实现 |
 
 完整能力矩阵与演进路线见 [`docs/architecture.md`](docs/architecture.md)。
 
@@ -59,6 +63,7 @@ flowchart LR
 | 数据库 | PostgreSQL 17 / MySQL 8.4 / SQLite | — |
 | 前端框架 | [Nuxt](https://nuxt.com) 4 + Vue 3 | 4.4 / 3.5 |
 | Markdown 编辑器 | [Milkdown](https://milkdown.dev) | 7.22 |
+| 实时协作（P2） | [Yjs](https://yjs.dev) / y-websocket | 规划中 |
 | 语言（前端） | TypeScript | 6.0 |
 | UI | Nuxt UI 4 + Tailwind CSS 4 + Pinia | — |
 | 包管理（前端） | pnpm workspace | ≥ 11 |
@@ -92,8 +97,9 @@ tustosc-knowledgebase/
 ├── crates/
 │   └── migration/              # SeaORM 迁移（knowledgebase-migration）
 ├── docs/                       # 全项目文档
+│   ├── prd.md                  # 产品需求基线
 │   ├── architecture.md         # 架构设计
-│   ├── api.md                  # API 规范
+│   ├── api.md                  # 接口契约
 │   ├── development.md          # 开发指南
 │   └── adr/                    # 架构决策记录
 ├── Cargo.toml                  # Rust virtual workspace
@@ -198,8 +204,9 @@ pnpm --filter knowledgebase-web dev
 
 | 文档 | 内容 |
 | --- | --- |
+| [`docs/prd.md`](docs/prd.md) | 产品定位、角色权限、P0/P1/P2 需求、非功能指标、里程碑与分工 |
 | [`docs/architecture.md`](docs/architecture.md) | 目标与非目标、能力矩阵、分层架构、时序图、数据模型、多数据库策略、演进路线 |
-| [`docs/api.md`](docs/api.md) | API 约定、错误格式、分页与鉴权、已实现与规划接口清单 |
+| [`docs/api.md`](docs/api.md) | 接口契约：认证、空间、文档、版本、评论、媒体、搜索、WebSocket 与错误码 |
 | [`docs/development.md`](docs/development.md) | 环境准备、数据库、迁移、调试、代码规范、测试策略、新人路线 |
 | [`docs/adr/`](docs/adr/README.md) | 架构决策记录（Monorepo 与技术栈） |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 贡献流程、分支与提交规范、PR 要求、本地验证清单 |
@@ -208,9 +215,9 @@ pnpm --filter knowledgebase-web dev
 
 ## 路线图
 
-- **P0（进行中）**：认证闭环、空间与成员、文档 CRUD + 乐观锁、历史版本与回滚。
-- **P1**：搜索、目录树、回收站清理、MySQL 方言兼容、限流与审计、前后端联调。
-- **P2**：实时协作、评论、附件、全文搜索、可观测性与多实例部署。
+- **P0（进行中）**：认证闭环、空间与成员、文档 CRUD + 乐观锁、历史版本与回滚、Milkdown 编辑器与自动保存。
+- **P1**：评论、媒体附件、全文搜索、回收站界面、离线兜底与限流。
+- **P2**：实时协作、公开分享、操作审计、树形目录。
 
 详见 [`docs/architecture.md#演进路线图`](docs/architecture.md#演进路线图)。
 
