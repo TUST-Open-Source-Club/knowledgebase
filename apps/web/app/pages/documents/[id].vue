@@ -21,8 +21,13 @@
   const loading = ref(true);
   const titleDraft = ref('');
   const spaceRole = ref('');
+  const contextMenu = ref<{ x: number; y: number } | null>(null);
 
   const versions = ref<VersionMeta[]>([]);
+  const versionPage = ref(1);
+  const versionPageSize = 10;
+  const versionTotal = ref(0);
+  const versionPages = computed(() => Math.max(1, Math.ceil(versionTotal.value / versionPageSize)));
   const preview = ref<DocumentContent | null>(null);
   const diffText = ref('');
   const comments = ref<Comment[]>([]);
@@ -48,7 +53,7 @@
       const [metaResult, contentResult, versionResult, commentResult] = await Promise.all([
         documentApi.get(docId.value),
         documentApi.content(docId.value),
-        documentApi.versions(docId.value),
+        documentApi.versions(docId.value, 1, versionPageSize),
         commentApi.list(docId.value),
       ]);
       meta.value = metaResult;
@@ -68,6 +73,8 @@
       savedContent.value = contentResult.content;
       revision.value = contentResult.revision;
       versions.value = versionResult.items;
+      versionTotal.value = versionResult.total;
+      versionPage.value = 1;
       comments.value = commentResult;
       dirty.value = false;
       const draft = readDraft();
@@ -151,7 +158,7 @@
       conflict.value = null;
       clearDraft();
       status.value = manual ? '已保存版本' : '已自动保存';
-      if (manual) await loadVersions();
+      if (manual) await loadVersions(1);
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === 'CONFLICT') {
         const latest = Number(cause.details?.revision ?? revision.value);
@@ -226,6 +233,45 @@
     }
   }
 
+  async function renameFromMenu() {
+    const title = window.prompt('重命名文档', meta.value?.title ?? '');
+    if (!title?.trim()) return;
+    try {
+      meta.value = await documentApi.update(docId.value, { title: title.trim() });
+      titleDraft.value = title.trim();
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '重命名失败';
+    }
+  }
+
+  function exportDocument() {
+    const title = meta.value?.title || '未命名文档';
+    const blob = new Blob([content.value], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${title.replace(/[\\/:*?"<>|]/g, '_')}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function openDocumentMenu(event: MouseEvent) {
+    event.preventDefault();
+    contextMenu.value = { x: event.clientX, y: event.clientY };
+  }
+
+  const documentMenuItems = computed(() => [
+    { label: '重命名文档', icon: '✎', run: renameFromMenu },
+    { label: '导出 Markdown', icon: '⇩', run: exportDocument },
+    { label: '分享只读链接', icon: '↗', run: shareDocument },
+    {
+      label: '权限设置',
+      icon: '⚿',
+      run: () => navigateTo(`/spaces/${meta.value?.space_id}#permissions`),
+    },
+    { label: '删除文档', icon: '×', danger: true, run: deleteDocument },
+  ]);
+
   async function deleteDocument() {
     if (!meta.value || !window.confirm(`确定删除文档「${meta.value.title}」吗？将进入回收站。`))
       return;
@@ -237,13 +283,23 @@
     }
   }
 
-  async function loadVersions() {
+  async function loadVersions(page = versionPage.value) {
     try {
-      const result = await documentApi.versions(docId.value);
+      const result = await documentApi.versions(docId.value, page, versionPageSize);
       versions.value = result.items;
+      versionTotal.value = result.total;
+      versionPage.value = Math.min(
+        Math.max(page, 1),
+        Math.max(1, Math.ceil(result.total / versionPageSize))
+      );
     } catch {
       // 版本列表刷新失败不阻塞正文保存。
     }
+  }
+
+  function changeVersionPage(page: number) {
+    if (page < 1 || page > versionPages.value) return;
+    void loadVersions(page);
   }
 
   async function viewVersion(version: VersionMeta) {
@@ -364,7 +420,7 @@
 </script>
 
 <template>
-  <section class="doc-page">
+  <section class="doc-page" @contextmenu.prevent="openDocumentMenu">
     <header class="doc-head">
       <input
         v-model="titleDraft"
@@ -452,7 +508,7 @@
         <details class="panel version-panel">
           <summary>
             <span>版本历史</span>
-            <small>{{ versions.length }} 个快照 · 点击展开</small>
+            <small>{{ versionTotal }} 个快照 · 点击展开</small>
           </summary>
           <ul class="version-list">
             <li v-for="version in versions" :key="version.version">
@@ -469,6 +525,23 @@
             </li>
           </ul>
           <p v-if="versions.length === 0" class="muted">还没有版本，点击「保存版本」生成快照。</p>
+          <div v-if="versionTotal > versionPageSize" class="version-pager">
+            <button
+              type="button"
+              :disabled="versionPage <= 1"
+              @click="changeVersionPage(versionPage - 1)"
+            >
+              上一页
+            </button>
+            <span>{{ versionPage }} / {{ versionPages }}</span>
+            <button
+              type="button"
+              :disabled="versionPage >= versionPages"
+              @click="changeVersionPage(versionPage + 1)"
+            >
+              下一页
+            </button>
+          </div>
         </details>
 
         <section v-if="preview" class="panel">
@@ -546,6 +619,13 @@
         </section>
       </aside>
     </div>
+    <ContextMenu
+      v-if="contextMenu"
+      :x="contextMenu.x"
+      :y="contextMenu.y"
+      :items="documentMenuItems"
+      @close="contextMenu = null"
+    />
   </section>
 </template>
 
@@ -671,6 +751,45 @@
   .panel-head span {
     color: #9ca3af;
     font-size: 0.75rem;
+  }
+  .version-panel[open] .version-list {
+    max-height: 340px;
+    overflow-y: auto;
+    padding-right: 0.35rem;
+    scrollbar-width: thin;
+    scrollbar-color: #d8d2c8 transparent;
+  }
+  .version-panel[open] .version-list::-webkit-scrollbar {
+    width: 6px;
+  }
+  .version-panel[open] .version-list::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: #d8d2c8;
+  }
+  .version-pager {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-top: 0.75rem;
+    margin-top: 0.5rem;
+    border-top: 1px solid #f3f1ec;
+    color: var(--muted-ink);
+    font-size: 0.68rem;
+  }
+  .version-pager button {
+    padding: 0.25rem 0.5rem;
+    border: 1px solid #e7e3dc;
+    border-radius: 5px;
+    background: #fff;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 0.68rem;
+    cursor: pointer;
+  }
+  .version-pager button:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .version-list {
     display: grid;

@@ -1,12 +1,29 @@
 <script setup lang="ts">
   import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { Editor, defaultValueCtx, editorViewCtx, rootCtx } from '@milkdown/kit/core';
-  import { commonmark } from '@milkdown/kit/preset/commonmark';
+  import {
+    commonmark,
+    toggleStrongCommand,
+    wrapInBulletListCommand,
+    wrapInOrderedListCommand,
+  } from '@milkdown/kit/preset/commonmark';
   import { gfm, insertTableCommand } from '@milkdown/kit/preset/gfm';
   import { history } from '@milkdown/kit/plugin/history';
   import { listener, listenerCtx } from '@milkdown/kit/plugin/listener';
   import { collab as collabPlugin, collabServiceCtx } from '@milkdown/plugin-collab';
   import { callCommand, getMarkdown, insert, replaceAll } from '@milkdown/kit/utils';
+  import { TextSelection } from '@milkdown/kit/prose/state';
+  import {
+    addColumnAfter,
+    addColumnBefore,
+    addRowAfter,
+    addRowBefore,
+    deleteColumn,
+    deleteRow,
+    deleteTable,
+    mergeCells,
+    splitCell,
+  } from '@milkdown/kit/prose/tables';
   import { math } from '@milkdown/plugin-math';
   import { Milkdown, useEditor } from '@milkdown/vue';
   import * as Y from 'yjs';
@@ -38,9 +55,19 @@
   const collabConnected = ref(false);
   const collabError = ref('');
   const peers = ref<string[]>([]);
+  const markdownOpen = ref(false);
+  const markdownDraft = ref('');
+  const tableOpen = ref(false);
+  const tableCols = ref(3);
+  const tableRows = ref(3);
+  const mathOpen = ref(false);
+  const mathDraft = ref('\\frac{1}{2}');
+  const mathDisplay = ref(false);
+  const tableMenu = ref<{ x: number; y: number } | null>(null);
 
   let ydoc: Y.Doc | null = null;
   let provider: WebsocketProvider | null = null;
+  let activeViewElement: HTMLElement | null = null;
 
   function updatePeers() {
     if (!provider) return;
@@ -52,16 +79,165 @@
     peers.value = [...new Set(names)];
   }
 
-  function insertTable() {
+  function applyInsertTable() {
     const editor = get();
     if (!editor) return;
-    editor.action(callCommand(insertTableCommand.key, { row: 3, col: 3 }));
+    const col = Math.min(Math.max(tableCols.value, 1), 12);
+    const row = Math.min(Math.max(tableRows.value, 1), 50);
+    editor.action(callCommand(insertTableCommand.key, { row, col }));
+    tableOpen.value = false;
   }
 
-  function insertMath() {
+  function applyInsertMath() {
+    let value = mathDraft.value.trim();
+    let display = mathDisplay.value || value.includes('\n');
+    if (value.startsWith('$$') && value.endsWith('$$')) {
+      display = true;
+      value = value.slice(2, -2).trim();
+    } else if (value.startsWith('$') && value.endsWith('$')) {
+      value = value.slice(1, -1).trim();
+    }
+    if (!value) return;
     const editor = get();
     if (!editor) return;
-    editor.action(insert('$E = mc^2$', true));
+    editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const { state } = view;
+      const node = display
+        ? state.schema.nodes.math_block?.create({ value })
+        : state.schema.nodes.math_inline?.create(null, state.schema.text(value));
+      if (!node) return;
+      view.dispatch(state.tr.replaceSelectionWith(node));
+    });
+    mathOpen.value = false;
+  }
+
+  function insertMarkdown() {
+    const text = markdownDraft.value.trim();
+    if (!text) return;
+    const editor = get();
+    if (!editor) return;
+    editor.action(insert(text));
+    markdownDraft.value = '';
+    markdownOpen.value = false;
+  }
+
+  function runCommand(command: { key: Parameters<typeof callCommand>[0] }) {
+    const editor = get();
+    if (!editor) return;
+    editor.action(callCommand(command.key));
+  }
+
+  function normalizeTypedMath() {
+    const editor = get();
+    if (!editor) return;
+    editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const { state } = view;
+      if (!state.selection.empty) return;
+      const from = state.selection.from;
+      const before = state.doc.textBetween(Math.max(0, from - 300), from, '\n', '\n');
+      const match = before.match(/\$([^$\n]+)\$(\s*)$/);
+      if (!match) return;
+      const end = from - (match[2]?.length ?? 0);
+      const start = end - (match[1]?.length ?? 0) - 2;
+      const node = state.schema.nodes.math_inline?.create(null, state.schema.text(match[1] ?? ''));
+      if (!node) return;
+      view.dispatch(state.tr.replaceWith(start, end, node));
+    });
+  }
+
+  function looksLikeMarkdown(text: string) {
+    const table = /(^|\n)\s*\|.*\|\s*(\n|$)/.test(text) && /\|\s*:?-{3,}/.test(text);
+    const math = /\$\$?[\s\S]+?\$\$?/.test(text);
+    return table || math;
+  }
+
+  function attachViewListeners(dom: HTMLElement) {
+    if (activeViewElement === dom) return;
+    detachViewListeners();
+    activeViewElement = dom;
+    dom.addEventListener('paste', onEditorPaste);
+    dom.addEventListener('input', onEditorInput);
+  }
+
+  function detachViewListeners() {
+    if (!activeViewElement) return;
+    activeViewElement.removeEventListener('paste', onEditorPaste);
+    activeViewElement.removeEventListener('input', onEditorInput);
+    activeViewElement = null;
+  }
+
+  function onEditorInput(event: Event) {
+    if (!(event.target as HTMLElement).closest('.ProseMirror')) return;
+    window.setTimeout(normalizeTypedMath, 0);
+  }
+
+  function onEditorPaste(event: ClipboardEvent) {
+    if (!(event.target as HTMLElement).closest('.ProseMirror')) return;
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    if (!text || !looksLikeMarkdown(text)) return;
+    event.preventDefault();
+    const editor = get();
+    editor?.action(insert(text));
+  }
+
+  function openTableMenu(event: MouseEvent) {
+    const cell = (event.target as HTMLElement).closest('td,th');
+    if (!cell || !props.editable) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const editor = get();
+    if (!editor) return;
+    editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const pos = view.posAtDOM(cell, 0);
+      view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos))));
+    });
+    tableMenu.value = {
+      x: Math.min(event.clientX, window.innerWidth - 230),
+      y: Math.min(event.clientY, window.innerHeight - 280),
+    };
+  }
+
+  function tableAction(action: string) {
+    const editor = get();
+    if (!editor) return;
+    editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const { state } = view;
+      const dispatch = view.dispatch.bind(view);
+      switch (action) {
+        case 'row-before':
+          addRowBefore(state, dispatch);
+          break;
+        case 'row-after':
+          addRowAfter(state, dispatch);
+          break;
+        case 'col-before':
+          addColumnBefore(state, dispatch);
+          break;
+        case 'col-after':
+          addColumnAfter(state, dispatch);
+          break;
+        case 'delete-row':
+          deleteRow(state, dispatch);
+          break;
+        case 'delete-col':
+          deleteColumn(state, dispatch);
+          break;
+        case 'delete-table':
+          deleteTable(state, dispatch);
+          break;
+        case 'merge-cells':
+          mergeCells(state, dispatch);
+          break;
+        case 'split-cell':
+          splitCell(state, dispatch);
+          break;
+      }
+    });
+    tableMenu.value = null;
   }
 
   function connectCollab() {
@@ -78,6 +254,12 @@
           .connect();
       });
       collabConnected.value = true;
+      window.setTimeout(() => {
+        const current = get();
+        current?.action((ctx) => {
+          attachViewListeners(ctx.get(editorViewCtx).dom);
+        });
+      }, 0);
     } catch (cause) {
       collabError.value = cause instanceof Error ? cause.message : '实时协作初始化失败';
     }
@@ -94,9 +276,11 @@
           emit('change', markdown);
         });
         ctx.get(listenerCtx).mounted((mountedCtx) => {
+          const view = mountedCtx.get(editorViewCtx);
           if (!props.editable) {
-            mountedCtx.get(editorViewCtx).setProps({ editable: () => false });
+            view.setProps({ editable: () => false });
           }
+          attachViewListeners(view.dom);
           connectCollab();
         });
       })
@@ -109,6 +293,7 @@
   );
 
   onMounted(async () => {
+    document.addEventListener('pointerdown', closeMenus);
     ready.value = true;
     emit('ready');
     if (!props.collab || !props.docId) return;
@@ -137,7 +322,13 @@
     }
   });
 
+  function closeMenus() {
+    tableMenu.value = null;
+  }
+
   onBeforeUnmount(() => {
+    document.removeEventListener('pointerdown', closeMenus);
+    detachViewListeners();
     provider?.destroy();
     ydoc?.destroy();
     provider = null;
@@ -163,7 +354,7 @@
 </script>
 
 <template>
-  <div class="markdown-editor" :class="{ 'is-loading': !ready }">
+  <div class="markdown-editor" :class="{ 'is-loading': !ready }" @contextmenu="openTableMenu">
     <div v-if="props.collab && props.docId" class="collab-strip">
       <span class="live-dot" :class="{ online: collabConnected }" />
       <span class="live-label">
@@ -175,10 +366,69 @@
       </span>
     </div>
     <div v-if="props.editable" class="editor-tools">
-      <button type="button" title="插入 3×3 表格" @click="insertTable">▦ 表格</button>
-      <button type="button" title="插入行内公式" @click="insertMath">ƒ 公式</button>
+      <button type="button" title="加粗" @click="runCommand(toggleStrongCommand)">
+        <strong>B</strong>
+      </button>
+      <button type="button" title="无序列表" @click="runCommand(wrapInBulletListCommand)">
+        • 列表
+      </button>
+      <button type="button" title="有序列表" @click="runCommand(wrapInOrderedListCommand)">
+        1. 列表
+      </button>
+      <button type="button" title="插入表格" @click="tableOpen = !tableOpen">▦ 表格</button>
+      <button type="button" title="插入任意 LaTeX 公式" @click="mathOpen = !mathOpen">
+        ƒ 公式
+      </button>
+      <button type="button" title="粘贴 Markdown 表格或公式" @click="markdownOpen = !markdownOpen">
+        MD
+      </button>
+    </div>
+    <div v-if="tableOpen && props.editable" class="insert-panel">
+      <span>表格</span>
+      <label>列 <input v-model.number="tableCols" type="number" min="1" max="12" /></label>
+      <label>行 <input v-model.number="tableRows" type="number" min="1" max="50" /></label>
+      <button type="button" @click="applyInsertTable">插入</button>
+      <button type="button" @click="tableOpen = false">取消</button>
+    </div>
+    <div v-if="mathOpen && props.editable" class="insert-panel math-panel">
+      <span>LaTeX</span>
+      <textarea v-model="mathDraft" rows="2" placeholder="\frac{1}{2}、$x^2$ 或 $$a^2+b^2=c^2$$" />
+      <label class="display-toggle"><input v-model="mathDisplay" type="checkbox" /> 块级</label>
+      <button type="button" @click="applyInsertMath">插入</button>
+      <button type="button" @click="mathOpen = false">取消</button>
+    </div>
+    <div v-if="markdownOpen && props.editable" class="markdown-insert">
+      <textarea
+        v-model="markdownDraft"
+        rows="4"
+        placeholder="粘贴 Markdown 表格或 LaTeX 公式，例如：&#10;| 名称 | 说明 |&#10;| --- | --- |&#10;| A | B |&#10;&#10;或 $E=mc^2$ / $$a^2+b^2=c^2$$"
+      />
+      <div>
+        <button type="button" class="insert-primary" @click="insertMarkdown">插入</button>
+        <button type="button" @click="markdownOpen = false">取消</button>
+      </div>
     </div>
     <Milkdown />
+    <Teleport to="body">
+      <div
+        v-if="tableMenu"
+        class="table-context"
+        :style="{ left: `${tableMenu.x}px`, top: `${tableMenu.y}px` }"
+        @pointerdown.stop
+      >
+        <button type="button" @click="tableAction('row-before')">上方插入行</button>
+        <button type="button" @click="tableAction('row-after')">下方插入行</button>
+        <button type="button" @click="tableAction('col-before')">左侧插入列</button>
+        <button type="button" @click="tableAction('col-after')">右侧插入列</button>
+        <span class="ctx-sep" />
+        <button type="button" @click="tableAction('delete-row')">删除当前行</button>
+        <button type="button" @click="tableAction('delete-col')">删除当前列</button>
+        <span class="ctx-sep" />
+        <button type="button" @click="tableAction('merge-cells')">合并选中单元格</button>
+        <button type="button" @click="tableAction('split-cell')">拆分单元格</button>
+        <button type="button" class="danger" @click="tableAction('delete-table')">删除表格</button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -219,6 +469,140 @@
   .editor-tools button:hover {
     border-color: var(--accent);
     color: var(--accent);
+  }
+
+  .insert-panel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.5rem;
+    margin-bottom: 0.6rem;
+    border: 1px solid #ece8e1;
+    border-radius: 8px;
+    background: #fbfaf8;
+    color: var(--muted-ink);
+    font-size: 0.7rem;
+  }
+
+  .insert-panel input[type='number'] {
+    width: 3.2rem;
+    padding: 0.2rem 0.3rem;
+    border: 1px solid #e7e3dc;
+    border-radius: 4px;
+    background: #fff;
+  }
+
+  .insert-panel label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .insert-panel button {
+    padding: 0.25rem 0.5rem;
+    border: 1px solid #e7e3dc;
+    border-radius: 5px;
+    background: #fff;
+    font: inherit;
+    font-size: 0.68rem;
+    cursor: pointer;
+  }
+  .math-panel {
+    align-items: flex-start;
+  }
+  .math-panel textarea {
+    width: 100%;
+    padding: 0.45rem;
+    border: 1px solid #e7e3dc;
+    border-radius: 5px;
+    font:
+      0.72rem/1.5 ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    resize: vertical;
+  }
+  .display-toggle {
+    white-space: nowrap;
+  }
+  .table-context {
+    position: fixed;
+    z-index: 100;
+    display: grid;
+    min-width: 170px;
+    padding: 0.3rem;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 16px 50px rgb(23 27 37 / 16%);
+  }
+  .table-context button {
+    padding: 0.42rem 0.55rem;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 0.72rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .table-context button:hover {
+    background: #faf9f6;
+  }
+  .table-context button.danger {
+    color: #b42318;
+  }
+  .ctx-sep {
+    height: 1px;
+    margin: 0.25rem 0.3rem;
+    background: #f1eee9;
+  }
+  .markdown-insert {
+    display: grid;
+    gap: 0.4rem;
+    padding: 0.55rem;
+    margin-bottom: 0.6rem;
+    border: 1px solid #ece8e1;
+    border-radius: 8px;
+    background: #fbfaf8;
+  }
+
+  .markdown-insert textarea {
+    width: 100%;
+    padding: 0.5rem;
+    border: 1px solid #e7e3dc;
+    border-radius: 6px;
+    background: #fff;
+    color: var(--ink);
+    font:
+      0.72rem/1.6 ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    resize: vertical;
+  }
+
+  .markdown-insert div {
+    display: flex;
+    gap: 0.35rem;
+  }
+
+  .markdown-insert button {
+    padding: 0.25rem 0.55rem;
+    border: 1px solid #e7e3dc;
+    border-radius: 5px;
+    background: #fff;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 0.68rem;
+    cursor: pointer;
+  }
+
+  .markdown-insert .insert-primary {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #fff;
   }
 
   .live-dot {

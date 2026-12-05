@@ -23,7 +23,10 @@
   const inviteRole = ref('EDITOR');
   const inviting = ref(false);
   const shareUrl = ref('');
+  const contextMenu = ref<{ x: number; y: number } | null>(null);
+  const permissionPanel = ref<HTMLDetailsElement | null>(null);
   const shareBusy = ref(false);
+  const exporting = ref(false);
   const draggedId = ref<string | null>(null);
 
   interface TreeItem {
@@ -213,6 +216,52 @@
     }
   }
 
+  function openSpaceMenu(event: MouseEvent) {
+    event.preventDefault();
+    contextMenu.value = { x: event.clientX, y: event.clientY };
+  }
+
+  async function exportSpace() {
+    if (!space.value) return;
+    exporting.value = true;
+    try {
+      const result = await spaceApi.documents(spaceId.value, 1, 200);
+      const sections = await Promise.all(
+        result.items.map(async (doc) => {
+          const detail = await documentApi.content(doc.id);
+          return `# ${doc.title}\n\n${detail.content}`;
+        })
+      );
+      const blob = new Blob(
+        [`# ${space.value.name}\n\n${space.value.description}\n\n${sections.join('\n\n---\n\n')}`],
+        { type: 'text/markdown;charset=utf-8' }
+      );
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${space.value.name.replace(/[\\/:*?"<>|]/g, '_')}.md`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '导出知识库失败';
+    } finally {
+      exporting.value = false;
+    }
+  }
+
+  async function openPermissions() {
+    permissionPanel.value?.setAttribute('open', '');
+    permissionPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  const spaceMenuItems = computed(() => [
+    ...(isOwner.value ? [{ label: '重命名知识库', icon: '✎', run: renameSpace }] : []),
+    { label: '导出为 Markdown', icon: '⇩', run: exportSpace },
+    { label: '权限设置', icon: '⚿', run: openPermissions },
+    { label: '分享知识库', icon: '↗', run: shareSpace },
+    ...(isOwner.value ? [{ label: '删除知识库', icon: '×', danger: true, run: deleteSpace }] : []),
+  ]);
+
   async function shareSpace() {
     shareBusy.value = true;
     try {
@@ -233,7 +282,7 @@
   <section class="app-page">
     <p v-if="error" class="alert">{{ error }}</p>
 
-    <header v-if="space" class="space-head">
+    <header v-if="space" class="space-head" @contextmenu.prevent="openSpaceMenu">
       <div class="space-title-block">
         <div class="space-mark">{{ space.name.slice(0, 1) }}</div>
         <div class="space-title-text">
@@ -429,7 +478,11 @@
           </form>
         </section>
 
-        <details id="permissions" class="panel panel-pad disclosure permission-panel">
+        <details
+          id="permissions"
+          ref="permissionPanel"
+          class="panel panel-pad disclosure permission-panel"
+        >
           <summary>权限设置 <span>空间 / 页面</span></summary>
           <p class="permission-hint">
             空间角色决定空间内所有文档页面的读写权限；文档页面不单独设置权限。
@@ -510,6 +563,13 @@
         </details>
       </aside>
     </div>
+    <ContextMenu
+      v-if="contextMenu"
+      :x="contextMenu.x"
+      :y="contextMenu.y"
+      :items="spaceMenuItems"
+      @close="contextMenu = null"
+    />
   </section>
 </template>
 

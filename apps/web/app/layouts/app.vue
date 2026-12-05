@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import { computed, onMounted, ref, watch } from 'vue';
-  import { spaceApi } from '@infrastructure/http/api';
+  import { documentApi, spaceApi } from '@infrastructure/http/api';
   import type { DocumentMeta, Space } from '~/types/api';
 
   const site = await useSiteSettings();
@@ -11,6 +11,8 @@
   const menuOpen = ref(false);
   const sidebarDocs = useState<DocumentMeta[]>('sidebar-docs', () => []);
   const sidebarSpaceId = useState<string>('sidebar-space-id', () => '');
+  const treeMenu = ref<{ x: number; y: number; doc: DocumentMeta } | null>(null);
+  const spaceMenu = ref<{ x: number; y: number; space: Space } | null>(null);
 
   const currentSpace = computed(() =>
     spaces.value.find((space) => route.path.startsWith(`/spaces/${space.id}`))
@@ -67,6 +69,153 @@
       spaces.value = [];
     }
   }
+
+  async function refreshSidebarDocs() {
+    if (!sidebarSpaceId.value) return;
+    try {
+      sidebarDocs.value = (await spaceApi.documents(sidebarSpaceId.value, 1, 200)).items;
+    } catch {
+      // 保持当前树
+    }
+  }
+
+  async function renameTreeDoc() {
+    const doc = treeMenu.value?.doc;
+    if (!doc) return;
+    const title = window.prompt('重命名文档', doc.title);
+    if (!title?.trim()) return;
+    try {
+      await documentApi.update(doc.id, { title: title.trim() });
+      await refreshSidebarDocs();
+    } catch {
+      // 错误由页面提示；这里保持菜单关闭
+    }
+  }
+
+  async function copyDocLink() {
+    const doc = treeMenu.value?.doc;
+    if (!doc) return;
+    const url = `${window.location.origin}/documents/${doc.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      window.prompt('复制文档链接', url);
+    }
+  }
+
+  async function exportTreeDoc() {
+    const doc = treeMenu.value?.doc;
+    if (!doc) return;
+    try {
+      const detail = await documentApi.content(doc.id);
+      const blob = new Blob([detail.content], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${doc.title.replace(/[\\/:*?"<>|]/g, '_')}.md`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      // 保持静默
+    }
+  }
+
+  async function deleteTreeDoc() {
+    const doc = treeMenu.value?.doc;
+    if (!doc) return;
+    if (!window.confirm(`删除「${doc.title}」？`)) return;
+    try {
+      await documentApi.remove(doc.id);
+      if (String(route.params.id) === doc.id) {
+        await navigateTo(`/spaces/${sidebarSpaceId.value}`);
+      } else {
+        await refreshSidebarDocs();
+      }
+    } catch {
+      // 保持静默
+    }
+  }
+
+  const treeMenuItems = computed(() => {
+    const doc = treeMenu.value?.doc;
+    if (!doc) return [];
+    return [
+      { label: '重命名', icon: '✎', run: renameTreeDoc },
+      { label: '编辑文档', icon: '↗', run: () => navigateTo(`/documents/${doc.id}`) },
+      { label: '复制链接', icon: '⧉', run: copyDocLink },
+      {
+        label: '在新标签页打开',
+        icon: '◫',
+        run: () => window.open(`/documents/${doc.id}`, '_blank'),
+      },
+      { label: '导出 Markdown', icon: '⇩', run: exportTreeDoc },
+      {
+        label: '权限设置',
+        icon: '⚿',
+        run: () => navigateTo(`/spaces/${sidebarSpaceId.value}#permissions`),
+      },
+      { label: '删除', icon: '×', danger: true, run: deleteTreeDoc },
+    ];
+  });
+
+  function openTreeMenu(event: MouseEvent, doc: DocumentMeta) {
+    event.preventDefault();
+    event.stopPropagation();
+    spaceMenu.value = null;
+    treeMenu.value = { x: event.clientX, y: event.clientY, doc };
+  }
+
+  async function renameSidebarSpace() {
+    const space = spaceMenu.value?.space;
+    if (!space) return;
+    const name = window.prompt('重命名知识库', space.name);
+    if (!name?.trim()) return;
+    try {
+      await spaceApi.update(space.id, { name: name.trim() });
+      await loadSpaces();
+    } catch {
+      // 保持静默
+    }
+  }
+
+  async function deleteSidebarSpace() {
+    const space = spaceMenu.value?.space;
+    if (!space) return;
+    if (!window.confirm(`删除知识库「${space.name}」？空间内所有文档都会删除。`)) return;
+    try {
+      await spaceApi.remove(space.id);
+      await loadSpaces();
+      if (route.path.startsWith(`/spaces/${space.id}`) || route.path.startsWith('/documents/')) {
+        await navigateTo('/spaces');
+      }
+    } catch {
+      // 保持静默
+    }
+  }
+
+  function openSpaceMenu(event: MouseEvent, space: Space) {
+    event.preventDefault();
+    event.stopPropagation();
+    treeMenu.value = null;
+    spaceMenu.value = { x: event.clientX, y: event.clientY, space };
+  }
+
+  const spaceMenuItems = computed(() => {
+    const space = spaceMenu.value?.space;
+    if (!space) return [];
+    return [
+      { label: '打开知识库', icon: '↗', run: () => navigateTo(`/spaces/${space.id}`) },
+      { label: '重命名', icon: '✎', run: renameSidebarSpace },
+      {
+        label: '权限设置',
+        icon: '⚿',
+        run: () => navigateTo(`/spaces/${space.id}#permissions`),
+      },
+      ...(space.my_role === 'OWNER'
+        ? [{ label: '删除知识库', icon: '×', danger: true, run: deleteSidebarSpace }]
+        : []),
+    ];
+  });
 
   async function logout() {
     await auth.logout();
@@ -150,6 +299,7 @@
               class="doc-tree-item"
               :class="{ active: item.doc.id === activeDocId }"
               :style="{ paddingLeft: `${0.55 + item.depth * 0.85}rem` }"
+              @contextmenu.prevent.stop="openTreeMenu($event, item.doc)"
             >
               <span class="doc-tree-dot" />
               <span class="doc-tree-name">{{ item.doc.title }}</span>
@@ -168,6 +318,7 @@
               :to="`/spaces/${space.id}`"
               class="space-item"
               :class="{ active: currentSpace?.id === space.id }"
+              @contextmenu.prevent.stop="openSpaceMenu($event, space)"
             >
               <span class="space-symbol">{{ space.name.slice(0, 1) }}</span>
               <span class="space-name">{{ space.name }}</span>
@@ -225,6 +376,21 @@
         <slot />
       </main>
     </div>
+
+    <ContextMenu
+      v-if="treeMenu"
+      :x="treeMenu.x"
+      :y="treeMenu.y"
+      :items="treeMenuItems"
+      @close="treeMenu = null"
+    />
+    <ContextMenu
+      v-if="spaceMenu"
+      :x="spaceMenu.x"
+      :y="spaceMenu.y"
+      :items="spaceMenuItems"
+      @close="spaceMenu = null"
+    />
   </div>
 </template>
 
