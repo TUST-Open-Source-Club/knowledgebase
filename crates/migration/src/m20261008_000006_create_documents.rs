@@ -178,4 +178,5 @@ pub enum Documents {
     CreatedAt,
     UpdatedAt,
     DeletedAt,
+    SortOrder,
 }

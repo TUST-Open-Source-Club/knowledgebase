@@ -26,6 +26,8 @@ pub struct Model {
     pub updated_at: DateTimeWithTimeZone,
     /// 软删除时间；非 `None` 表示在回收站（保留 30 天）。
     pub deleted_at: Option<DateTimeWithTimeZone>,
+    /// 同一父节点下的排序值（越小越靠前）。
+    pub sort_order: i64,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -29,3 +29,6 @@ coverage/
 .vscode/
 .DS_Store
 *.log
+
+# 本地 Cargo home（沙箱 / 离线构建）
+.cargo-home/

@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod auth;
+pub mod collab;
 pub mod config;
 pub mod crypto;
 pub mod db;
@@ -47,6 +48,7 @@ pub async fn run(config: AppConfig) -> anyhow::Result<()> {
 
     service::maintenance::spawn_cleanup(db.clone());
     let state = AppState::new(db, config.clone());
+    collab::spawn_persistence(state.db.clone(), state.collab.clone());
     let router = app::build_router(state);
     let addr = config.bind_addr();
 

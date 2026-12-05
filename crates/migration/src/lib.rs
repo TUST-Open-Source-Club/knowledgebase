@@ -9,6 +9,9 @@ mod m20261008_000006_create_documents;
 mod m20261008_000007_create_document_versions;
 mod m20261206_000008_create_comments;
 mod m20261206_000009_create_media;
+mod m20261206_000010_add_document_sort_order;
+mod m20261206_000011_create_share_links;
+mod m20261206_000012_create_audit_logs;
 
 pub struct Migrator;
 
@@ -25,6 +28,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261008_000007_create_document_versions::Migration),
             Box::new(m20261206_000008_create_comments::Migration),
             Box::new(m20261206_000009_create_media::Migration),
+            Box::new(m20261206_000010_add_document_sort_order::Migration),
+            Box::new(m20261206_000011_create_share_links::Migration),
+            Box::new(m20261206_000012_create_audit_logs::Migration),
         ]
     }
 }

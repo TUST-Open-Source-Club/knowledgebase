@@ -13,7 +13,7 @@ use crate::dto::{
 use crate::entities::{document, space, space_member, user};
 use crate::error::{AppError, AppResult};
 use crate::ids;
-use crate::service::permissions;
+use crate::service::{audit, permissions};
 use crate::state::AppState;
 use crate::validation;
 
@@ -124,6 +124,16 @@ pub async fn update_space(
     }
     active.updated_at = Set(Utc::now().fixed_offset());
     let updated = active.update(state.db()).await?;
+    audit::record(
+        state,
+        space_id,
+        user_id,
+        "space.update",
+        "space",
+        Some(space_id),
+        serde_json::json!({ "name": updated.name }),
+    )
+    .await;
     let member = permissions::require_member(state.db(), space_id, user_id).await?;
     let doc_count = active_doc_count(state, space_id).await?;
     Ok(SpaceDto::from_model(&updated, member.role, doc_count))
@@ -199,6 +209,16 @@ pub async fn add_member(
     }
     .insert(state.db())
     .await?;
+    audit::record(
+        state,
+        space_id,
+        user_id,
+        "member.add",
+        "user",
+        Some(target_id),
+        serde_json::json!({ "role": role.as_str() }),
+    )
+    .await;
 
     Ok(SpaceMemberDto::from_models(&member, &target))
 }
@@ -225,6 +245,16 @@ pub async fn update_member(
     let mut active: space_member::ActiveModel = member.into();
     active.role = Set(role.as_str().to_owned());
     let updated = active.update(state.db()).await?;
+    audit::record(
+        state,
+        space_id,
+        user_id,
+        "member.update",
+        "user",
+        Some(target_id),
+        serde_json::json!({ "role": role.as_str() }),
+    )
+    .await;
     Ok(SpaceMemberDto::from_models(&updated, &target))
 }
 
@@ -245,6 +275,16 @@ pub async fn remove_member(
         .filter(space_member::Column::UserId.eq(target_id))
         .exec(state.db())
         .await?;
+    audit::record(
+        state,
+        space_id,
+        user_id,
+        "member.remove",
+        "user",
+        Some(target_id),
+        serde_json::Value::Null,
+    )
+    .await;
     Ok(())
 }
 
