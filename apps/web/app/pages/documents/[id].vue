@@ -1,6 +1,6 @@
 <script setup lang="ts">
-  import { ApiError } from '@infrastructure/http/client';
-  import { commentApi, documentApi } from '@infrastructure/http/api';
+  import { ApiError, apiOrigin } from '@infrastructure/http/client';
+  import { commentApi, documentApi, mediaApi } from '@infrastructure/http/api';
   import type { Comment, DocumentContent, DocumentMeta, VersionMeta } from '~/types/api';
 
   useHead({ title: '文档 · 开源协会知识库' });
@@ -13,6 +13,7 @@
   const revision = ref(0);
   const dirty = ref(false);
   const saving = ref(false);
+  const uploading = ref(false);
   const status = ref('');
   const error = ref('');
   const conflict = ref<number | null>(null);
@@ -27,6 +28,9 @@
   const anchorStart = ref(0);
   const anchorEnd = ref(1);
   const commentError = ref('');
+  const draftAvailable = ref(false);
+  const draftContent = ref('');
+  const draftKey = computed(() => `kb.draft.${docId.value}`);
 
   let autosaveTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -48,6 +52,15 @@
       versions.value = versionResult.items;
       comments.value = commentResult;
       dirty.value = false;
+      const draft = readDraft();
+      if (draft && draft.content !== contentResult.content) {
+        draftAvailable.value = true;
+        draftContent.value = draft.content;
+        status.value = '发现本地草稿';
+      } else {
+        draftAvailable.value = false;
+        draftContent.value = '';
+      }
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '加载文档失败';
     } finally {
@@ -59,6 +72,46 @@
     content.value = value;
     dirty.value = value !== savedContent.value;
     status.value = dirty.value ? '有未保存修改' : '已保存';
+    writeDraft(value);
+  }
+
+  function readDraft(): { content: string } | null {
+    try {
+      const raw = window.localStorage.getItem(draftKey.value);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { content?: string };
+      return typeof parsed.content === 'string' ? { content: parsed.content } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeDraft(value: string): void {
+    try {
+      window.localStorage.setItem(
+        draftKey.value,
+        JSON.stringify({ content: value, at: Date.now() })
+      );
+    } catch {
+      // localStorage 不可用时忽略；服务端保存仍是主链路。
+    }
+  }
+
+  function clearDraft(): void {
+    try {
+      window.localStorage.removeItem(draftKey.value);
+    } catch {
+      // 忽略。
+    }
+    draftAvailable.value = false;
+    draftContent.value = '';
+  }
+
+  function restoreDraft(): void {
+    content.value = draftContent.value;
+    dirty.value = content.value !== savedContent.value;
+    status.value = '已恢复本地草稿';
+    draftAvailable.value = false;
   }
 
   async function saveNow() {
@@ -77,6 +130,7 @@
       savedContent.value = content.value;
       dirty.value = false;
       conflict.value = null;
+      clearDraft();
       status.value = `已保存 · v${result.revision}`;
       await loadVersions();
     } catch (cause) {
@@ -97,6 +151,35 @@
   async function reload() {
     if (dirty.value && !window.confirm('重新加载会丢弃本地未保存内容，确定继续吗？')) return;
     await load();
+  }
+
+  async function uploadMedia(event: Event, purpose: 'doc-image' | 'doc-file') {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    uploading.value = true;
+    error.value = '';
+    try {
+      const form = new FormData();
+      form.append('purpose', purpose);
+      form.append('doc_id', docId.value);
+      form.append('file', file);
+      const media = await mediaApi.upload(form);
+      const url = `${apiOrigin()}${media.url}`;
+      const markdown =
+        purpose === 'doc-image' && file.type.startsWith('image/')
+          ? `\n\n![${file.name}](${url})\n`
+          : `\n\n[${file.name}](${url})\n`;
+      content.value = `${content.value}${markdown}`;
+      dirty.value = true;
+      writeDraft(content.value);
+      status.value = '媒体已上传，请保存';
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '上传失败';
+    } finally {
+      uploading.value = false;
+      input.value = '';
+    }
   }
 
   async function renameDocument() {
@@ -256,6 +339,26 @@
       />
       <div class="head-actions">
         <span class="save-status">{{ status || (dirty ? '有未保存修改' : '已保存') }}</span>
+        <label class="upload" :class="{ disabled: uploading }">
+          {{ uploading ? '上传中…' : '上传图片' }}
+          <input
+            type="file"
+            accept="image/*"
+            hidden
+            :disabled="uploading"
+            @change="uploadMedia($event, 'doc-image')"
+          />
+        </label>
+        <label class="upload" :class="{ disabled: uploading }">
+          上传附件
+          <input
+            type="file"
+            accept=".pdf,.zip,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
+            hidden
+            :disabled="uploading"
+            @change="uploadMedia($event, 'doc-file')"
+          />
+        </label>
         <button type="button" class="primary" :disabled="saving" @click="saveNow">
           {{ saving ? '保存中…' : '保存' }}
         </button>
@@ -264,6 +367,13 @@
     </header>
 
     <p v-if="error" class="alert">{{ error }}</p>
+    <div v-if="draftAvailable" class="draft-banner">
+      <span>检测到本地未保存草稿（可能是上次网络中断留下的）。</span>
+      <div>
+        <button type="button" @click="restoreDraft">恢复草稿</button>
+        <button type="button" class="text-button" @click="clearDraft">丢弃</button>
+      </div>
+    </div>
     <div v-if="conflict" class="conflict">
       <span>检测到版本冲突，服务端最新版本为 v{{ conflict }}。</span>
       <button type="button" @click="reload">重新加载</button>
