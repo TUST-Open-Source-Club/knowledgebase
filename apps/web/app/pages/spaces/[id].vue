@@ -620,15 +620,12 @@
               </p>
               <label class="field public-slug-field">
                 <span>公开地址</span>
-                <div class="slug-input">
-                  <span class="slug-prefix">/p/</span>
-                  <input
-                    v-model="publicSlug"
-                    class="input"
-                    maxlength="64"
-                    placeholder="例如 frontend-handbook"
-                  />
-                </div>
+                <input
+                  v-model="publicSlug"
+                  class="input"
+                  maxlength="64"
+                  placeholder="例如 frontend-handbook"
+                />
               </label>
               <div class="public-actions">
                 <button
@@ -1194,32 +1191,6 @@
 
   .public-slug-field {
     gap: 0.35rem;
-  }
-
-  .slug-input {
-    display: flex;
-    overflow: hidden;
-    align-items: center;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: #fff;
-  }
-
-  .slug-input:focus-within {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px rgb(232 111 79 / 12%);
-  }
-
-  .slug-prefix {
-    padding: 0.45rem 0 0.45rem 0.65rem;
-    color: #a3a7af;
-    font-size: 0.76rem;
-  }
-
-  .slug-input .input {
-    padding-left: 0.1rem;
-    border: 0;
-    box-shadow: none;
   }
 
   .public-actions {
