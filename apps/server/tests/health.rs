@@ -85,7 +85,7 @@ async fn unknown_route_returns_json_404() {
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let json = body_json(response).await;
-    assert_eq!(json["error"]["code"], "not_found");
+    assert_eq!(json["error"]["code"], "NOT_FOUND");
 }
 
 #[tokio::test]

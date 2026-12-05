@@ -3,8 +3,11 @@
 //! HTTP 层只负责解析参数与组装响应，具体规则放在这里。
 
 pub mod auth;
+pub mod comments;
 pub mod documents;
+pub mod media;
 pub mod permissions;
+pub mod search;
 pub mod spaces;
 pub mod users;
 pub mod versions;

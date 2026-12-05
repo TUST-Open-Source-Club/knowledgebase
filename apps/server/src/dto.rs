@@ -517,6 +517,24 @@ pub struct SearchHit {
     pub updated_at: String,
 }
 
+/// 搜索 query。
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    pub q: Option<String>,
+    pub space_id: Option<String>,
+    pub page: Option<u32>,
+    pub page_size: Option<u32>,
+}
+
+impl SearchQuery {
+    pub fn page_query(&self) -> PageQuery {
+        PageQuery {
+            page: self.page,
+            page_size: self.page_size,
+        }
+    }
+}
+
 /// diff 响应。
 #[derive(Debug, Clone, Serialize)]
 pub struct DiffResult {

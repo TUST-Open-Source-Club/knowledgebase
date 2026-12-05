@@ -348,3 +348,294 @@ async fn duplicate_registration_and_wrong_password_are_rejected() {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn comments_and_search_flow() {
+    let app = build_router(test_state().await);
+    let (token, _) = register(&app, "comment@example.com").await;
+    let (_, space) = send(
+        &app,
+        Method::POST,
+        "/api/v1/spaces",
+        Some(&token),
+        Some(json!({ "name": "评论空间" })),
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let (_, doc) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&token),
+        Some(json!({ "title": "评论文档" })),
+    )
+    .await;
+    let doc_id = doc["id"].as_str().unwrap().to_owned();
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/documents/{doc_id}/content"),
+        Some(&token),
+        Some(json!({ "content": "hello world 评论内容" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, comment) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/documents/{doc_id}/comments"),
+        Some(&token),
+        Some(json!({
+            "anchor": { "type": "text", "start": 0, "end": 5 },
+            "body": "这里需要补充"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{comment}");
+    let comment_id = comment["id"].as_str().unwrap().to_owned();
+    assert_eq!(comment["resolved"], false);
+
+    let (status, reply) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/comments/{comment_id}/replies"),
+        Some(&token),
+        Some(json!({ "body": "收到" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+
+    let (status, list) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/documents/{doc_id}/comments?resolved=false"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["replies"].as_array().unwrap().len(), 1);
+
+    let (status, resolved) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/comments/{comment_id}/resolve"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resolved}");
+    assert_eq!(resolved["resolved"], true);
+
+    let (status, search) = send(
+        &app,
+        Method::GET,
+        "/api/v1/search?q=hello",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{search}");
+    assert_eq!(search["total"], 1);
+    assert!(
+        search["items"][0]["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("<mark>hello</mark>")
+    );
+
+    let (status, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/comments/{comment_id}"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn totp_login_challenge_flow() {
+    use base32::Alphabet;
+    use hmac::{Hmac, Mac};
+    use sha1::Sha1;
+
+    let app = build_router(test_state().await);
+    let (token, _) = register(&app, "totp@example.com").await;
+
+    let (status, setup) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/totp/setup",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{setup}");
+    let secret = setup["secret"].as_str().unwrap().to_owned();
+    assert!(
+        setup["otpauth_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("otpauth://")
+    );
+
+    let key = base32::decode(Alphabet::Rfc4648 { padding: false }, &secret).unwrap();
+    let counter = chrono::Utc::now().timestamp() / 30;
+    let mut mac = <Hmac<Sha1> as Mac>::new_from_slice(&key).unwrap();
+    mac.update(&counter.to_be_bytes());
+    let digest = mac.finalize().into_bytes();
+    let offset = (digest[19] & 0x0f) as usize;
+    let binary = ((digest[offset] & 0x7f) as u32) << 24
+        | (digest[offset + 1] as u32) << 16
+        | (digest[offset + 2] as u32) << 8
+        | digest[offset + 3] as u32;
+    let code = format!("{:06}", binary % 1_000_000);
+
+    let (status, body) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/totp/enable",
+        Some(&token),
+        Some(json!({ "code": code })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let (status, challenge) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "totp@example.com", "password": "Passw0rd!" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(challenge["error"]["code"], "TWO_FACTOR_REQUIRED");
+    let challenge_id = challenge["error"]["details"]["challenge_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (status, logged_in) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login/2fa",
+        None,
+        Some(json!({ "challenge_id": challenge_id, "code": code })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{logged_in}");
+    assert!(logged_in["access_token"].as_str().unwrap().len() > 20);
+
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login/2fa",
+        None,
+        Some(json!({ "challenge_id": challenge_id, "code": code })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "挑战必须一次性使用");
+}
+
+#[tokio::test]
+async fn media_upload_and_permission_flow() {
+    let app = build_router(test_state().await);
+    let (alice_token, _) = register(&app, "media@example.com").await;
+    let (_, space) = send(
+        &app,
+        Method::POST,
+        "/api/v1/spaces",
+        Some(&alice_token),
+        Some(json!({ "name": "媒体空间" })),
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let (_, doc) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&alice_token),
+        Some(json!({ "title": "媒体文档" })),
+    )
+    .await;
+    let doc_id = doc["id"].as_str().unwrap().to_owned();
+
+    let boundary = "----kb-test-boundary";
+    let file_content = "attachment-body";
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"purpose\"\r\n\r\ndoc-file\r\n\
+         --{boundary}\r\nContent-Disposition: form-data; name=\"doc_id\"\r\n\r\n{doc_id}\r\n\
+         --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"notes.txt\"\r\n\
+         Content-Type: text/plain\r\n\r\n{file_content}\r\n--{boundary}--\r\n"
+    );
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/media")
+                .header(header::AUTHORIZATION, format!("Bearer {alice_token}"))
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let meta: Value = serde_json::from_slice(&bytes).unwrap();
+    let key = meta["key"].as_str().unwrap().to_owned();
+    assert_eq!(meta["file_name"], "notes.txt");
+    assert_eq!(meta["size"], file_content.len());
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/media/{key}"))
+                .header(header::AUTHORIZATION, format!("Bearer {alice_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(header::CONTENT_TYPE).unwrap(),
+        "text/plain"
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/media/{key}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let (bob_token, _) = register(&app, "media-bob@example.com").await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/media/{key}"))
+                .header(header::AUTHORIZATION, format!("Bearer {bob_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
