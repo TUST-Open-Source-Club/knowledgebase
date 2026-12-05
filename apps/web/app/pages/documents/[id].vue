@@ -171,13 +171,7 @@
     status.value = manual ? '保存中…' : '自动保存中…';
     error.value = '';
     try {
-      const result = await documentApi.patchContent(
-        docId.value,
-        revision.value,
-        content.value,
-        savedContent.value,
-        manual
-      );
+      const result = await documentApi.putContent(docId.value, content.value, manual);
       revision.value = result.revision;
       savedContent.value = content.value;
       dirty.value = false;
