@@ -2,7 +2,7 @@
 
 欢迎加入天津科技大学开放原子开源协会的知识库项目！
 
-这个项目要做的是「类语雀」的社团知识库：空间、文档、目录、历史版本、权限、协作编辑。它同时也是一个**学习型项目**——我们更在意你能否在这里学会读代码、写测试、发 PR，而不是一次写多少行。第一次参与开源？完全没问题，照下面的步骤做即可。
+这个项目要做的是「类语雀」的社团知识库：空间、文档、历史版本、权限，以及 P2 的树形目录与协作编辑。它同时也是一个**学习型项目**——我们更在意你能否在这里学会读代码、写测试、发 PR，而不是一次写多少行。第一次参与开源？完全没问题，照下面的步骤做即可。
 
 > 仓库地址：<https://github.com/TUST-Open-Source-Club/knowledgebase>
 > 组织：TUST-Open-Source-Club
@@ -26,12 +26,13 @@
 | 顺序 | 文档 | 你会知道 |
 | --- | --- | --- |
 | 1 | [`README.md`](README.md) | 项目是什么、怎么跑起来 |
-| 2 | [`docs/architecture.md`](docs/architecture.md) | 后端分层、数据模型、关键流程 |
-| 3 | [`docs/development.md`](docs/development.md) | 本地环境、迁移、调试、测试 |
-| 4 | [`docs/api.md`](docs/api.md) | 接口约定，哪些已实现、哪些在规划中 |
-| 5 | [`apps/web/AGENTS.md`](apps/web/AGENTS.md) | 前端目录边界与协作规则 |
+| 2 | [`docs/prd.md`](docs/prd.md) | 产品范围、角色权限、P0 / P1 / P2 优先级 |
+| 3 | [`docs/architecture.md`](docs/architecture.md) | 后端分层、数据模型、关键流程 |
+| 4 | [`docs/development.md`](docs/development.md) | 本地环境、迁移、调试、测试 |
+| 5 | [`docs/api.md`](docs/api.md) | 接口契约：路径、字段、错误码 |
+| 6 | [`apps/web/AGENTS.md`](apps/web/AGENTS.md) | 前端目录边界与协作规则 |
 
-如果你只改前端，第 1、2、5 篇必读；只改后端，第 1～4 篇必读。
+如果你只改前端，第 1、2、3、6 篇必读；只改后端，第 1～5 篇必读。
 
 ## 找一个任务
 

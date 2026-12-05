@@ -2,7 +2,7 @@
 
 本文描述「类语雀知识库」的整体架构：系统目标、后端分层、关键流程、数据模型、多数据库策略、横切关注点和演进路线。
 
-> **当前阶段说明**：仓库处于**后端骨架阶段**。已实现：Rust workspace、配置加载、多数据库连接、迁移、统一错误模型、请求 ID / 日志 / 超时 / CORS 中间件、健康检查、7 张表的迁移与 SeaORM 实体。业务接口（认证、空间、文档、版本、搜索）在本文与 [`api.md`](api.md) 中标注为「规划中」。请以源码为最终事实来源。
+> **当前阶段说明**：仓库处于**后端骨架阶段**。已实现：Rust workspace、配置加载、多数据库连接、迁移、统一错误模型、请求 ID / 日志 / 超时 / CORS 中间件、健康检查、7 张表的迁移与 SeaORM 实体。业务接口尚未实现；**产品范围与优先级以 [`prd.md`](prd.md) 为准，接口路径、字段与错误码以 [`api.md`](api.md) 为准**。本文描述目标设计、已落地骨架以及契约与代码的对应关系，源码仍是最终事实来源。
 
 ## 目录
 
@@ -22,48 +22,59 @@
 
 ### 目标
 
-1. **类语雀的核心体验**：空间 → 目录 → 文档 → 历史版本，Markdown 所见即所得，权限按空间粒度控制。
-2. **多人协作可用**：同一文档多人编辑不互相覆盖（乐观锁 + 版本快照），编辑冲突有明确提示。
+1. **类语雀的核心体验**：空间 → 文档 → 历史版本，Markdown 所见即所得，权限按空间粒度控制。v1 文档在空间内平铺，目录树排入 P2。
+2. **多人协作可用**：同一文档多人编辑不互相覆盖（乐观锁 + 版本快照）。冲突按契约返回 409，并携带服务端最新版本号，由前端提示刷新或合并。
 3. **面向新人的工程样板**：目录边界清晰、注释中文、文档与代码同步，Rust 初学者能读懂并上手修改。
 4. **部署简单**：一个二进制 + 一个数据库即可运行；本地可用 Docker 或 SQLite 零依赖启动。
-5. **数据库可迁移**：同一份代码支持 PostgreSQL / MySQL / SQLite，不绑定云厂商。
+5. **契约与模型先行**：产品范围以 [`prd.md`](prd.md) 为基线，数据库模型与 API 契约在开发前定稿，变更需前后端双方会签。
+6. **数据库可迁移**：同一份代码支持 PostgreSQL / MySQL / SQLite，不绑定云厂商。
 
 ### 非目标（当前阶段明确不做）
 
 | 非目标 | 原因 / 后续安排 |
 | --- | --- |
 | 实时协同编辑（CRDT / OT） | 复杂度高，P2 再评估；当前用乐观锁保证不丢数据 |
-| 富文本 / 块编辑器 | v1 固定 Markdown（`documents.format = markdown`） |
-| 多租户 SaaS 计费 | 社团内部使用，单组织部署 |
-| 微服务拆分 | 单体足够；除非出现独立扩容需求 |
-| 全文搜索引擎（Elasticsearch 等） | 先做数据库 `LIKE` / 分词方案，够用再升级 |
+| 非 Markdown 的富文本 / 块存储 | v1 统一 Markdown（`documents.format = markdown`） |
+| 树形目录 | v1 空间内平铺，P2 启用 `documents.parent_id` |
+| 私有化部署、多租户管理后台 | PRD §3.4 明确 v1 不做 |
+| 第三方账号登录（GitHub 等）、Webhook | PRD §3.4 明确 v1 不做 |
+| AI 辅助写作、文档翻译 | PRD §3.4 明确 v1 不做 |
+| 微服务拆分 | 初期单体足够（PRD 允许初期单体，保留拆分边界） |
+| 独立全文搜索引擎（Elasticsearch 等） | P1 先用数据库 `LIKE` / 分词方案，够用再升级 |
 | 移动端 App | 响应式 Web 优先 |
 | 完整 CD 流水线 | 当前只有 CI，部署拓扑在「非功能设计」中给出规划 |
 
 ## 能力矩阵
 
-优先级：**P0**＝骨架必须有的核心闭环；**P1**＝体验完整所必需；**P2**＝锦上添花。
+优先级沿用 [`prd.md`](prd.md) §3：**P0**＝MVP 必须完成；**P1**＝MVP 后第一轮迭代；**P2**＝增强，视进度排期。「当前状态」只描述本仓库骨架，不改变产品优先级。
 
 | 能力 | 说明 | 优先级 | 当前状态 |
 | --- | --- | --- | --- |
-| 用户注册 / 登录 | 邮箱 + 密码，argon2 散列 | P0 | 表与实体已实现，接口规划中 |
-| TOTP 两步验证 | 登录挑战（一次性 `challenge_id`），可选绑定 | P0 | 表已实现，接口规划中 |
+| 邮箱注册 / 登录 / 登出 | 邮箱 + 密码，argon2 散列 | P0 | 表与实体已实现，接口规划中 |
+| TOTP 两步验证 | 登录挑战（一次性 `challenge_id`），可绑定 / 解绑 | P0 | 表已实现，接口规划中 |
 | 刷新令牌轮换 | 只存 SHA-256，轮换时旧令牌立即吊销 | P0 | 表已实现，接口规划中 |
-| 知识空间 | 空间 CRUD、按成员可见 | P0 | 表已实现，接口规划中 |
-| 空间成员与角色 | `OWNER` / `ADMIN` / `EDITOR` / `VIEWER` | P0 | 表已实现（含 CHECK 约束），接口规划中 |
-| 文档 CRUD | Markdown 全量内容，同空间标题唯一 | P0 | 表已实现，接口规划中 |
-| 历史版本 | 每次保存生成快照，可查看与回滚 | P0 | 表已实现，接口规划中 |
-| 乐观锁保存 | `documents.revision` 递增，冲突返回 409 | P0 | 字段已实现，接口规划中 |
+| 修改密码使其他登录态失效 | `token_version + 1` | P0 | 字段已实现，接口规划中 |
+| 个人资料 | 昵称、头像 | P0 | 字段已实现，接口规划中 |
+| 知识空间 | 创建 / 重命名 / 改描述 / 删除（文档一并删除） | P0 | 表已实现，接口规划中 |
+| 空间成员与角色 | `OWNER` / `ADMIN` / `EDITOR` / `VIEWER`，邀请 / 移除 / 变更 | P0 | 表已实现（含 CHECK 约束），接口规划中 |
+| 空间文档列表 | v1 平铺，不做目录 | P0 | 索引已实现，接口规划中 |
+| 文档 CRUD | Markdown 全量内容，同空间标题唯一，软删除 | P0 | 表已实现，接口规划中 |
+| Markdown 编辑器 | Milkdown，全量 Markdown 与常用块 | P0 | 前端依赖已接入，业务未实现 |
+| 内容读写与乐观锁 | `GET` / `PUT` / `PATCH`，`base_rev` 冲突返回 409 | P0 | 字段已实现，接口规划中 |
+| 自动保存 + 手动保存 | 每次保存生成版本 | P0 | 规划中 |
+| 历史版本 | 列表、查看、diff、回滚 | P0 | 表已实现，接口规划中 |
+| 权限控制 | 服务端按空间角色鉴权，不可见资源返回 404 | P0 | 规划中 |
 | 健康检查 | `/healthz`、`/readyz` | P0 | **已实现** |
-| 回收站（软删除） | `deleted_at`，保留 30 天后清理 | P1 | 字段已实现，清理任务规划中 |
-| 目录树 | `documents.parent_id` 自关联 | P1 | 字段预留，接口规划中 |
-| 搜索 | 标题 / 内容关键词 | P1 | 规划中 |
-| 评论 | 文档内评论与回复 | P2 | 规划中 |
-| 实时协作 | 多人同时编辑、光标同步 | P2 | 规划中 |
-| 附件 / 图片上传 | 对象存储 | P2 | 规划中 |
-| 通知中心 | 成员变更、文档更新提醒 | P2 | 规划中 |
-| 审计日志 | 谁在什么时候改了什么 | P2 | 规划中 |
-| 限流 | 登录/注册防爆破 | P1 | 规划中 |
+| 回收站 | 软删除 P0；列表与还原 P1 | P0 / P1 | `deleted_at` 已实现，列表 / 还原接口规划中 |
+| 评论 | 文档内评论、线程、回复、@提及、标记已解决 | P1 | 规划中 |
+| 媒体附件 | 图片 / 视频 / 文件上传（单文件 ≤ 20MB），编辑器媒体块 | P1 | 规划中 |
+| 全文搜索 | 标题 + 正文，高亮片段 | P1 | 规划中 |
+| 回收站界面 | 空间级回收站列表与还原操作 | P1 | 规划中 |
+| 限流 | 登录 / 注册防爆破 | P1 | 规划中 |
+| 实时协作 | Yjs 协同编辑与在线状态感知 | P2 | 规划中 |
+| 公开分享 | 文档 / 空间只读公开链接 | P2 | 规划中 |
+| 操作审计 | 删除、回滚、成员变更留痕 | P2 | 规划中 |
+| 树形目录 | `documents.parent_id` 自关联与拖拽排序 | P2 | 字段预留，接口规划中 |
 
 ## 系统总览
 
@@ -188,45 +199,46 @@ sequenceDiagram
     participant DB as 数据库
 
     Note over C,DB: 注册
-    C->>API: POST /auth/register {email, password, name}
+    C->>API: POST /api/v1/auth/register {email, password, name}
     API->>S: register(email, password, name)
     S->>DB: 查 users.email 是否已存在
     alt 邮箱已存在
         S-->>API: AppError::Conflict
-        API-->>C: 409 {"error":{"code":"conflict",...}}
+        API-->>C: 409 {"error":{"code":"CONFLICT",...}}
     else 可注册
         S->>S: argon2 散列密码，生成雪花 ID
         S->>DB: INSERT users（totp_enabled=false, token_version=0）
         S->>DB: INSERT refresh_tokens（token_hash=SHA-256）
-        S-->>API: access_token + refresh_token
-        API-->>C: 201 {user, access_token, refresh_token}
+        S-->>API: User + access_token + refresh_token
+        API-->>C: 201 {user, access_token, refresh_token, token_type, expires_in}
     end
 
     Note over C,DB: 登录（未绑定 TOTP）
-    C->>API: POST /auth/login {email, password}
+    C->>API: POST /api/v1/auth/login {email, password}
     API->>S: login(...)
     S->>DB: SELECT users WHERE email=?
     S->>S: argon2 verify；检查 is_disabled
     S->>DB: INSERT refresh_tokens
-    S-->>C: 200 {access_token, refresh_token, user}
+    S-->>C: 200 {user, access_token, refresh_token, token_type, expires_in}
 
     Note over C,DB: 登录（已绑定 TOTP）
-    C->>API: POST /auth/login {email, password}
+    C->>API: POST /api/v1/auth/login {email, password}
     S->>DB: 校验密码通过，发现 totp_enabled=true
     S->>DB: INSERT login_challenges（id, user_id, expires_at, 5 分钟）
-    S-->>C: 202 {challenge_id, expires_at}（不签发令牌）
-    C->>API: POST /auth/login/totp {challenge_id, code}
+    S-->>C: 401 {"error":{"code":"TWO_FACTOR_REQUIRED","details":{"challenge_id":"..."}}}（不签发令牌）
+    C->>API: POST /api/v1/auth/login/2fa {challenge_id, code}
     API->>S: verify_totp(...)
     S->>DB: SELECT login_challenges，校验未过期、未消费
     S->>S: 用 users.totp_secret 校验 6 位码（允许 ±1 时间窗）
     S->>DB: UPDATE login_challenges SET consumed_at=now（一次性）
     S->>DB: INSERT refresh_tokens
-    S-->>C: 200 {access_token, refresh_token, user}
+    S-->>C: 200 {user, access_token, refresh_token, token_type, expires_in}
 ```
 
 设计要点：
 
 - 登录挑战在数据库中只有 `id`、`user_id`、`expires_at`、`consumed_at`，**一次性**且**短时有效**；验证失败不签发任何令牌。
+- 登录成功返回 `AuthTokens`（`access_token`、`refresh_token`、`token_type`、`expires_in`）与 `User`；访问令牌 2 小时有效，刷新令牌 30 天有效（见 [`api.md`](api.md) §1.2、§2）。
 - `users.is_disabled` 为 `true` 时拒绝登录，已签发的访问令牌也应在鉴权中间件中失效。
 - TOTP 密钥 `users.totp_secret` 由应用层加密后存储（明文绝不落库），加密密钥来自独立环境变量（规划中，见 [`development.md`](development.md)）。
 - 密码只存 argon2 编码串，比较使用恒定时间校验。
@@ -241,24 +253,24 @@ sequenceDiagram
     participant S as AuthService（规划）
     participant DB as 数据库
 
-    C->>API: POST /auth/refresh {refresh_token}
+    C->>API: POST /api/v1/auth/refresh {refresh_token}
     API->>S: rotate(refresh_token)
     S->>S: SHA-256(refresh_token) → token_hash
     S->>DB: SELECT refresh_tokens WHERE token_hash=?
     alt 不存在 / 已吊销 / 已过期
-        S-->>C: 401 {"error":{"code":"unauthorized"}}
+        S-->>C: 401 {"error":{"code":"UNAUTHORIZED"}}
     else 有效
         S->>DB: UPDATE refresh_tokens SET revoked_at=now（旧令牌立即失效）
         S->>DB: INSERT refresh_tokens（新令牌，新 hash）
         S->>S: 签发新 access_token（含 user_id、token_version）
-        S-->>C: 200 {access_token, refresh_token}
+        S-->>C: 200 {access_token, refresh_token, token_type, expires_in}
     end
 ```
 
 安全策略：
 
 - 数据库**只存 refresh token 的 SHA-256 十六进制摘要**（`token_hash` 唯一索引），泄露数据库也无法直接使用令牌。
-- 每次刷新都**吊销旧令牌并签发新令牌**（rotation）；旧令牌再次使用视为重放，可撤销该用户全部令牌（P1 增强）。
+- 每次刷新都**吊销旧令牌并签发新令牌**（rotation）；旧令牌再次使用视为重放，可撤销该用户全部令牌（后续安全增强）。
 - 访问令牌携带 `token_version`，与 `users.token_version` 比对；用户改密码时 `token_version + 1`，此前所有访问令牌立即失效。
 - 登出 = 吊销当前 refresh token（`revoked_at = now`）；「登出所有设备」= 吊销该用户全部 refresh token。
 
@@ -272,31 +284,33 @@ sequenceDiagram
     participant S as DocumentService（规划）
     participant DB as 数据库
 
-    C->>API: PUT ... {base_rev: 7, title, content, note?}
-    API->>S: save_document(actor, base_rev, ...)
+    C->>API: PATCH /api/v1/documents/{id}/content {base_rev: 7, ops: [...]}
+    API->>S: patch_content(actor, base_rev, ops)
     S->>DB: SELECT space_members 判定 EDITOR 及以上
     alt 无权限
-        S-->>C: 403 {"error":{"code":"forbidden"}}
+        S-->>C: 404 NOT_FOUND（不可见）/ 403 FORBIDDEN（角色不足）
     end
     S->>DB: BEGIN
-    S->>DB: UPDATE documents SET title=?, content=?, revision=revision+1, updated_by=?, updated_at=now<br/>WHERE id=? AND space_id=? AND deleted_at IS NULL AND revision=?
+    S->>DB: UPDATE documents SET content=?, revision=revision+1, updated_by=?, updated_at=now<br/>WHERE id=? AND space_id=? AND deleted_at IS NULL AND revision=?
     alt 影响行数 = 0
         S->>DB: ROLLBACK
-        S-->>C: 409 {"error":{"code":"conflict","message":"文档已被他人修改，请刷新后重试"}}
+        S->>DB: SELECT revision FROM documents WHERE id=?（事务外读取最新版本号）
+        S-->>C: 409 {"error":{"code":"CONFLICT","details":{"revision":8}}}
     else 更新成功（revision 变为 8）
         S->>DB: INSERT document_versions（doc_id, version=8, title, content, size_bytes, saved_by, note）
         S->>DB: COMMIT
-        S-->>C: 200 {id, revision: 8, updated_at}
+        S-->>C: 200 {revision: 8}
     end
 ```
 
 设计要点：
 
-- **条件更新是乐观锁的核心**：`WHERE revision = ?` 与 `revision = revision + 1` 在一条 SQL 内完成，影响行数为 0 即版本冲突，返回 `409 conflict`。
-- 冲突不自动合并（v1）：前端提示「文档已更新」并提供两个选择——重新加载（丢弃本地）或另存为新版本（P1）。
-- 快照与正文更新在**同一事务**，保证「有正文必有对应版本」。
-- 前端用 `base_rev`（即加载时的 `revision`）提交；也接受 HTTP `If-Match: "<revision>"` 形式，两者语义一致（规划中，见 [`api.md`](api.md)）。
-- `size_bytes` 存内容 UTF-8 字节数，供版本列表展示，避免列表接口读取 `content` 大字段。
+- **条件更新是乐观锁的核心**：`WHERE revision = ?` 与 `revision = revision + 1` 在一条 SQL 内完成，影响行数为 0 即版本冲突，返回 `409 CONFLICT`，`details.revision` 携带服务端最新版本号（见 [`api.md`](api.md) §5.2）。
+- **全量保存走 PUT**：`PUT /documents/{id}/content` 按契约只接收 `{ content }`，返回 `DocumentContent`，适合整篇覆盖；需要冲突检测的自动保存 / 手动保存走 `PATCH`，携带 `base_rev` 与 `ops`。
+- 冲突处理：契约只要求返回 409，是否自动合并由前端决定；v1 先提示「文档已更新」，提供重新加载（丢弃本地）或手动合并。
+- 快照与正文更新在**同一事务**，保证「有正文必有对应版本」；每次 `PUT` / `PATCH` 成功保存都生成版本。
+- `PATCH` 的字符偏移基于 UTF-8 字符串，与 Milkdown 序列化输出对齐（见 [`api.md`](api.md) §5.2、§12）。
+- `size_bytes` 存内容 UTF-8 字节数，对应 `VersionMeta.size`，供版本列表展示，避免列表接口读取 `content` 大字段。
 
 ### 历史版本快照与回滚
 
@@ -308,47 +322,52 @@ sequenceDiagram
     participant S as DocumentService（规划）
     participant DB as 数据库
 
-    C->>API: GET .../documents/{id}/versions?page=1&page_size=20
+    C->>API: GET /api/v1/documents/{id}/versions?page=1&page_size=20
     API->>DB: SELECT id, version, title, size_bytes, saved_by, saved_at, note<br/>FROM document_versions WHERE doc_id=? ORDER BY version DESC LIMIT/OFFSET
-    API-->>C: 200 {items, page, page_size, total}
+    API-->>C: 200 {items: [VersionMeta], page, page_size, total}
 
-    C->>API: GET .../versions/{version}
+    C->>API: GET /api/v1/documents/{id}/versions/{vid}
     API->>DB: SELECT * FROM document_versions WHERE doc_id=? AND version=?
-    API-->>C: 200 {version, title, content, saved_at, saved_by}
+    API-->>C: 200 DocumentContent（该版本全量内容）
 
-    C->>API: POST .../documents/{id}/rollback {version: 5}
+    C->>API: GET /api/v1/documents/{id}/versions/{vid}/diff?base=5
+    API->>DB: SELECT document_versions（base 与 vid 两个快照）
+    API-->>C: 200 {base, target, format: "unified", diff}
+
+    C->>API: POST /api/v1/documents/{id}/versions/{vid}/rollback
     S->>DB: SELECT document_versions（目标快照）
     S->>DB: BEGIN
     S->>DB: UPDATE documents SET title/content = 快照值, revision = revision + 1
     S->>DB: INSERT document_versions（新版本号 = 新 revision，note="回滚到 v5"）
     S->>DB: COMMIT
-    S-->>C: 200 {revision: 新版本号}
+    S-->>C: 200 DocumentContent（回滚后的新版本）
 ```
 
 设计要点：
 
 - **回滚不覆盖历史**：回滚会生成一个新版本（`version = 当前 revision + 1`），原来的 v5 以及被回滚掉的内容都仍在版本列表里，随时可以再回滚回去。
+- 版本详情、diff、回滚都使用路径参数 `{vid}`，回滚请求无 body（见 [`api.md`](api.md) §6）。
 - `uniq_document_versions_doc_version` 唯一索引保证同一文档的版本号不重复。
-- 版本列表接口不返回 `content`，避免大字段拖慢分页；详情接口才返回全文。
-- 版本保留策略：P1 计划「每个文档保留最近 N 个版本 + 每天保留一个自动快照」，由后台任务清理。
+- 版本列表接口不返回 `content`，避免大字段拖慢分页；详情接口才返回全文。`VersionMeta.size` 对应数据库 `size_bytes`。
+- 版本保留策略：后续工程计划「每个文档保留最近 N 个版本 + 每天保留一个自动快照」，由后台任务清理。
 
 ### 权限判定
 
 ```mermaid
 flowchart TD
     A["请求进入（已鉴权，actor = 当前用户）"] --> B{"是否空间成员？<br/>space_members(space_id, user_id)"}
-    B -->|否| C["403 forbidden"]
+    B -->|否| C["404 NOT_FOUND（不暴露资源存在性）"]
     B -->|是| D{"读取 role"}
     D -->|"VIEWER"| E["只读：列出/查看文档、查看版本"]
-    D -->|"EDITOR"| F["读 + 创建/编辑/删除自己的文档、回滚版本"]
-    D -->|"ADMIN"| G["EDITOR 权限 + 管理成员（不能移除/降级 OWNER）+ 删除任意文档"]
-    D -->|"OWNER"| H["全部权限：空间设置、转让、移除成员、删除空间"]
+    D -->|"EDITOR"| F["读 + 创建/编辑/删除文档（软删除）、回滚版本"]
+    D -->|"ADMIN"| G["EDITOR 权限 + 管理成员（不能移除/降级 OWNER）"]
+    D -->|"OWNER"| H["全部权限：空间设置、移除成员、删除空间"]
     E --> I{"操作所需权限是否满足？"}
     F --> I
     G --> I
     H --> I
     I -->|是| J["执行操作"]
-    I -->|否| C
+    I -->|否| K["403 FORBIDDEN（已是成员，角色不足）"]
 ```
 
 角色矩阵：
@@ -357,16 +376,18 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | 查看空间 / 文档 / 版本 | ✅ | ✅ | ✅ | ✅ |
 | 创建 / 编辑文档 | ✅ | ✅ | ✅ | ❌ |
-| 删除文档（进回收站） | ✅ | ✅ | ✅（自己的） | ❌ |
+| 删除文档（进回收站） | ✅ | ✅ | ✅ | ❌ |
 | 回滚版本 | ✅ | ✅ | ✅ | ❌ |
 | 管理成员（增删改角色） | ✅ | ✅（不能动 OWNER） | ❌ | ❌ |
-| 修改空间设置 / 转让 / 删除空间 | ✅ | ❌ | ❌ | ❌ |
+| 修改空间设置 / 删除空间 | ✅ | ❌ | ❌ | ❌ |
+
+> **契约待确认**：[`api.md`](api.md) §4 的接口表把 `PATCH /spaces/{id}` 标为 `OWNER/ADMIN`，而 PRD §2 与 `api.md` §4 的权限矩阵都写作「仅 OWNER」。落地前需前后端确认；本文暂按权限矩阵（仅 OWNER）。
 
 实现约定：
 
 - 权限判定**只在服务端**执行，前端隐藏按钮只是体验优化，不构成安全边界。
 - 每个空间在创建时自动写入一条 `space_members(role = 'OWNER')`，与 `spaces.owner_id` 保持一致。
-- 判定结果需要「拒绝原因」时区分 `401 unauthorized`（未登录/令牌失效）与 `403 forbidden`（已登录但无权限）。
+- 非空间成员访问空间内资源返回 `404 NOT_FOUND`，不暴露资源存在性（PRD §3.1.5）；已是成员但角色不足返回 `403 FORBIDDEN`。未登录 / 令牌失效返回 `401 UNAUTHORIZED`。
 
 ## 数据模型
 
@@ -457,11 +478,13 @@ erDiagram
 
 ### 通用约定
 
-- **主键**：统一 `bigint`，由**应用层生成雪花 ID**，`auto_increment = false`。理由：分布式与多数据库下不依赖自增序列；ID 本身不暴露业务量。
-- **时间**：统一 `timestamp_with_time_zone`（SeaORM `DateTimeWithTimeZone`），默认 `CURRENT_TIMESTAMP`；接口输出 RFC 3339（见 [`api.md`](api.md)）。
+- **主键**：统一 `bigint`，由**应用层生成雪花 ID**，`auto_increment = false`。理由：分布式与多数据库下不依赖自增序列；ID 本身不暴露业务量。接口层按 [`api.md`](api.md) 约定序列化为字符串。
+- **时间**：统一 `timestamp_with_time_zone`（SeaORM `DateTimeWithTimeZone`），默认 `CURRENT_TIMESTAMP`；接口输出 ISO 8601 / RFC 3339（见 [`api.md`](api.md)）。
 - **布尔**：`is_disabled`、`totp_enabled` 等使用数据库布尔类型，默认 `false`。
 - **字符串长度**：邮箱 255、昵称 32、标题 255、角色 16、`token_hash` 64。业务层还需做二次校验，不依赖数据库长度约束。
-- **软删除**：仅 `documents.deleted_at`；其余表物理删除（外键 `ON DELETE CASCADE` 或 `RESTRICT` 视业务而定）。
+- **软删除**：仅 `documents.deleted_at`；非空即进入回收站，保留 30 天。其余表物理删除（外键 `ON DELETE CASCADE` 或 `RESTRICT` 视业务而定）。
+
+> **尚未建表的契约模块**：评论（P1）、媒体附件（P1）、全文搜索（P1）的接口已在 [`api.md`](api.md) §7–§9 定稿，但对应表 / 索引尚未迁移；实现时新增迁移、SeaORM 实体，并回写本节。文档正文当前按 `documents.content` 全量 Markdown 存储，[`api.md`](api.md) §12 仍把「全量 vs 分块」列为待定项，若改为分块存储需同步调整迁移与 `PATCH ops` 的偏移语义。
 
 ### 表说明
 
@@ -638,27 +661,35 @@ MySQL 的唯一索引允许多个 `NULL`，因此回收站中的重名文档不�
 
 ### 错误模型
 
-统一错误类型 `AppError`（`apps/server/src/error.rs`），响应格式固定：
+接口契约（[`api.md`](api.md) §1.3）规定失败响应固定为：
 
 ```json
 {
   "error": {
-    "code": "not_found",
-    "message": "文档不存在"
+    "code": "CONFLICT",
+    "message": "文档已被他人修改，请刷新后重试",
+    "details": {}
   }
 }
 ```
 
-| 变体 | HTTP | `code` | 使用场景 |
-| --- | --- | --- | --- |
-| `BadRequest` | 400 | `bad_request` | 参数缺失、格式非法 |
-| `Unauthorized` | 401 | `unauthorized` | 未登录、令牌过期/失效 |
-| `Forbidden` | 403 | `forbidden` | 已登录但无权限 |
-| `NotFound` | 404 | `not_found` | 资源不存在；路由不匹配时也返回该结构 |
-| `Conflict` | 409 | `conflict` | 标题重名、乐观锁版本冲突 |
-| `Internal` | 500 | `internal_error` | 内部错误，`message` 固定为「服务器内部错误」，细节只写日志 |
+`code` 为稳定的大写枚举，客户端据此分支；`message` 仅用于展示；`details` 承载字段级错误、冲突版本号等上下文。
 
-约定：客户端应基于 `code` 做分支判断，`message` 仅用于展示；新增错误码必须同步更新 [`api.md`](api.md)。
+| HTTP | `code` | 使用场景 |
+| --- | --- | --- |
+| 400 | `VALIDATION_FAILED` | 参数校验失败，`details` 给出字段级错误 |
+| 401 | `UNAUTHORIZED` | 未登录或 Token 失效 |
+| 401 | `TWO_FACTOR_REQUIRED` | 需要第二步验证，`details.challenge_id` |
+| 403 | `FORBIDDEN` | 已登录但无权限 |
+| 403 | `ACCOUNT_DISABLED` | 账号被禁用 |
+| 404 | `NOT_FOUND` | 资源不存在或不可见；路由不匹配时也返回该结构 |
+| 409 | `CONFLICT` | 版本冲突 / 重名 / 状态不允许 |
+| 429 | `RATE_LIMITED` | 触发限流 |
+| 500 | `INTERNAL` | 服务器内部错误，`message` 固定为「服务器内部错误」，细节只写日志 |
+
+> **实现现状与待办**：`apps/server/src/error.rs` 目前的 `AppError` 仍输出小写 code（`not_found` 等），字段校验错误放在 `error.fields`，且尚未覆盖 `TWO_FACTOR_REQUIRED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`。实现业务接口前需按契约统一为大写 code + `error.details`，并同步测试、前端类型与 [`api.md`](api.md)。
+
+约定：新增错误码必须同步更新 [`api.md`](api.md)；客户端不要依赖 `message` 文案。
 
 ### 请求 ID、日志与 tracing
 
@@ -693,14 +724,15 @@ MySQL 的唯一索引允许多个 `NULL`，因此回收站中的重名文档不�
 
 ### 鉴权（规划中）
 
-- 访问令牌：JWT（HS256 或 EdDSA，密钥来自环境变量），短有效期（建议 15 分钟），载荷含 `sub`（用户 ID）、`tv`（token_version）、`exp`。
-- 刷新令牌：随机 256 位，SHA-256 后入库，长有效期（建议 30 天），每次刷新轮换。
+- 双 Token（[`api.md`](api.md) §1.2）：访问令牌 JWT（HS256 或 EdDSA，密钥来自环境变量），有效期 **2 小时**，载荷含 `sub`（用户 ID）、`tv`（token_version）、`exp`；刷新令牌随机 256 位，SHA-256 后入库，有效期 **30 天**，每次刷新轮换。
 - 鉴权中间件在 `routes` 之前提取 `Authorization: Bearer <token>`，校验签名、过期时间、`users.is_disabled`、`users.token_version`。
-- 密码重置：通过邮箱验证码或管理员重置，重置后 `token_version + 1` 并吊销全部 refresh token。
+- 2FA：登录密码通过但 `totp_enabled = true` 时返回 `401 TWO_FACTOR_REQUIRED`，`details.challenge_id` 指向一次性挑战；客户端再调 `POST /api/v1/auth/login/2fa {challenge_id, code}` 换取 Token。
+- 修改密码：校验旧密码后更新 `password_hash` 并 `token_version + 1`，其他端访问令牌立即失效；同时吊销该用户全部 refresh token。
+- 刷新令牌载体（请求体 vs httpOnly Cookie）仍是 [`api.md`](api.md) §12 的待定项，接口表暂按请求体 `{ refresh_token }` 设计。
 
 ### 限流（规划中）
 
-- 登录 / 注册 / TOTP 校验按 IP + 邮箱维度限流，例如每分钟 5 次，超过返回 `429`。
+- 登录 / 注册 / TOTP 校验按 IP + 邮箱维度限流，例如每分钟 5 次，超过返回 `429 RATE_LIMITED`。
 - 写操作按用户维度限流，防止脚本刷文档。
 - 实现方式优先使用内存滑动窗口（`tower-governor` 或自研中间件），多实例部署时迁移到 Redis（P2）。
 
@@ -710,27 +742,42 @@ MySQL 的唯一索引允许多个 `NULL`，因此回收站中的重名文档不�
 
 | 关注点 | 设计 |
 | --- | --- |
+| 响应指标 | 编辑器首屏 ≤ 3s（常规文档）；文档保存响应 ≤ 500ms；列表页首屏 ≤ 1.5s（PRD §4） |
 | 列表查询 | 空间文档列表走 `(space_id, deleted_at)` 索引；版本列表走 `(doc_id, version)` 唯一索引 |
 | 大字段 | `content` 只在详情/保存接口读取；列表与版本列表不返回全文 |
 | 分页 | 统一 `page` / `page_size`（默认 20，最大 100），返回 `total`；深分页可改用游标（P2） |
 | 连接池 | 默认最大 10 连接、连接/获取超时 10 秒；内存 SQLite 固定 1 连接 |
 | 乐观锁 | 单条条件 UPDATE，无悲观锁、无长事务 |
-| 版本膨胀 | P1 引入版本保留策略（最近 N 个 + 每日快照）与归档清理 |
+| 版本膨胀 | 后续引入版本保留策略（最近 N 个 + 每日快照）与归档清理 |
 | 未来 | 读多写少后加缓存（空间信息、成员权限），注意「改密码/移出成员」时的缓存失效 |
 
 ### 安全
 
 | 风险 | 措施 |
 | --- | --- |
+| 传输安全 | 生产全站 HTTPS（PRD §4） |
 | 密码泄露 | argon2 加盐散列，永不记录明文；`password_hash` 不进入任何 API 响应 |
-| 令牌泄露 | refresh token 只存 SHA-256；访问令牌短有效期；`token_version` 支持全端下线 |
+| 令牌泄露 | refresh token 只存 SHA-256；访问令牌 2 小时；`token_version` 支持全端下线 |
 | TOTP 密钥泄露 | 应用层加密后存储（加密密钥独立于数据库，见规划） |
-| 越权 | 所有空间/文档操作在 service 层查 `space_members`；不信任前端传入的角色 |
-| SQL 注入 | 全部使用 SeaORM / sqlx 参数化查询；禁止字符串拼接 SQL（迁移中的 DDL 除外） |
-| 信息泄露 | `internal_error` 不返回内部细节；日志中 `DATABASE_URL` 密码被 `redact_database_url` 打码 |
+| 越权 | 所有空间/文档操作在 service 层查 `space_members`；非成员返回 404、角色不足返回 403；不信任前端传入的角色 |
+| 参数注入 | 全量参数校验与输出转义；全部使用 SeaORM / sqlx 参数化查询，禁止字符串拼接 SQL（迁移中的 DDL 除外） |
+| 上传滥用 | 图片 / 视频 / 文件按 MIME 与扩展名白名单校验，单文件 ≤ 20MB（P1 媒体附件） |
+| 信息泄露 | `INTERNAL` 不返回内部细节；日志中 `DATABASE_URL` 密码被 `redact_database_url` 打码 |
 | CORS | 生产显式白名单 |
 | 限流 / 爆破 | 登录、注册、TOTP 接口限流（规划中） |
 | 软删除数据残留 | 回收站 30 天后物理删除；用户注销时按需匿名化（P2） |
+
+### 可靠性
+
+- 保存链路：正文更新与版本快照在同一事务内提交，事务失败不返回成功。
+- 自动保存兜底：前端在保存失败时写入本地缓存 / 离线暂存，恢复网络后续传（PRD §4）。
+- 回收站：软删除后保留 30 天，到期由后台任务物理清理（P1）。
+- 迁移：发布时先迁移后启动新版本，迁移保持向后兼容（先加列不删列，下一版本再清理）。
+
+### 兼容性
+
+- 浏览器：Chrome / Edge / Firefox / Safari 最近两个大版本（PRD §4）。
+- 不提供独立移动端 App，响应式 Web 优先。
 
 ### 可观测性
 
@@ -747,7 +794,7 @@ flowchart LR
     CDN --> Nuxt["Nuxt SSR 容器<br/>apps/web"]
     CDN --> API["knowledgebase-server<br/>Rust 容器"]
     API --> DB[("PostgreSQL<br/>主库 + 备份")]
-    API --> OSS[("对象存储<br/>附件/图片，P2")]
+    API --> OSS[("对象存储<br/>附件/图片，P1")]
     API --> Redis[("Redis<br/>限流/缓存，P2")]
     Monitor["Prometheus + Grafana"] -.采集.-> API
     Logs["日志收集"] -.采集.-> API
@@ -758,8 +805,11 @@ flowchart LR
 - 单机模式：`docker compose` 同时跑 `web` + `server` + `postgres`，适合社团初期。
 - 小规模集群：server 无状态，可水平扩展；迁移在发布阶段由单独 Job 执行（`APP_RUN_MIGRATIONS=false`）。
 - 发布顺序：先迁移后启动新版本；迁移保持向后兼容（先加列不删列，下一版本再清理）。
+- 主机选址（PRD §4）：生产以香港服务器（免备案）为主；IPv6-only 备用机（无 80/443）仅作测试环境，不承载正式流量。
 
 ## 演进路线图
+
+产品优先级以 [`prd.md`](prd.md) §3 为准；以下勾选项描述工程落地状态。
 
 ### P0：核心闭环（当前阶段）
 
@@ -767,31 +817,31 @@ flowchart LR
 - [x] 配置加载、多数据库连接池、迁移执行、统一错误模型、日志、请求 ID、超时、CORS、健康检查
 - [x] 7 张表迁移 + SeaORM 实体
 - [x] 三种数据库方言兼容（MySQL 部分唯一索引用生成列替代）
-- [ ] 认证：注册、登录、TOTP 登录挑战、刷新令牌轮换、登出
-- [ ] 空间：CRUD、成员管理、角色判定
-- [ ] 文档：CRUD、乐观锁保存、软删除（回收站）
-- [ ] 历史版本：保存快照、列表、详情、回滚
-- [ ] 接口文档与前端联调
+- [ ] 认证：注册、登录、TOTP 登录挑战、刷新令牌轮换、登出、改密码、个人资料
+- [ ] 空间：CRUD、成员管理、角色判定、平铺文档列表
+- [ ] 文档：CRUD、软删除、内容 `GET` / `PUT` / `PATCH`（`base_rev` 乐观锁）
+- [ ] 历史版本：保存快照、列表、详情、diff、回滚
+- [ ] 权限：服务端按空间角色鉴权，不可见资源返回 404
+- [ ] 前端：Milkdown 编辑器、自动保存 / 手动保存、版本列表 / 对比 / 回滚
+- [ ] 接口契约评审与冻结、前后端联调
 
-### P1：体验完整
+### P1：体验完整（PRD §3.2）
 
-- [ ] 搜索（标题 + 内容，数据库 `LIKE` / 全文索引）
-- [ ] 目录树（`parent_id` 真正启用，拖拽排序）
-- [ ] 回收站自动清理任务（30 天）
-- [ ] 版本保留策略与清理
+- [ ] 评论系统（文档内评论、线程、回复、@提及、标记已解决、文本锚点）
+- [ ] 媒体附件（图片 / 视频 / 文件，单文件 ≤ 20MB，编辑器媒体块）
+- [ ] 全文搜索（标题 + 正文，高亮片段）
+- [ ] 回收站界面（空间级列表与还原）
+- [ ] 自动保存离线兜底与恢复续传
+- [ ] 限流
+- [ ] 版本保留策略、回收站 30 天清理任务
 
-- [ ] 限流、审计日志
-- [ ] 前端编辑器与后端联调、自动保存
+### P2：协作与规模化（PRD §3.3）
 
-### P2：协作与规模化
-
-- [ ] 实时协作编辑（CRDT，Yjs / Automerge 评估）
-- [ ] 评论与通知
-- [ ] 附件 / 图片上传（对象存储）
-- [ ] 全文搜索引擎
-- [ ] 可观测性完善（Prometheus / OpenTelemetry）
-- [ ] 多实例部署与 Redis 限流 / 缓存
-- [ ] 导入导出（Markdown / 语雀格式迁移）
+- [ ] 实时协作（Yjs；时间紧张时降级为「乐观锁 + 手动刷新」）
+- [ ] 公开分享（文档 / 空间只读链接）
+- [ ] 操作审计（删除、回滚、成员变更）
+- [ ] 树形目录（`parent_id` 启用，拖拽排序）
+- [ ] 工程增强：可观测性（Prometheus / OpenTelemetry）、多实例部署、导入导出
 
 ## 术语表
 
@@ -811,7 +861,8 @@ flowchart LR
 
 ## 相关文档
 
-- 接口规范：[`api.md`](api.md)
+- 产品需求：[`prd.md`](prd.md)
+- 接口契约：[`api.md`](api.md)
 - 开发指南：[`development.md`](development.md)
 - 架构决策：[`adr/0001-monorepo-and-tech-stack.md`](adr/0001-monorepo-and-tech-stack.md)
 - 前端架构：[`apps/web/docs/architecture/clean-architecture.md`](../apps/web/docs/architecture/clean-architecture.md)

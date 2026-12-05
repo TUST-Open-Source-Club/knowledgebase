@@ -1,6 +1,6 @@
 # 开发指南
 
-本文面向第一次在本仓库写代码的同学，从零把项目跑起来，并说明日常开发、迁移、测试和提交的流程。架构设计请看 [`architecture.md`](architecture.md)，接口约定请看 [`api.md`](api.md)。
+本文面向第一次在本仓库写代码的同学，从零把项目跑起来，并说明日常开发、迁移、测试和提交的流程。产品范围与优先级请看 [`prd.md`](prd.md)，架构设计请看 [`architecture.md`](architecture.md)，接口路径、字段与错误码请看 [`api.md`](api.md)。
 
 ## 目录
 
@@ -254,7 +254,7 @@ RUST_LOG=info,knowledgebase_server=debug,sqlx=warn cargo run -p knowledgebase-se
 
 - 配置加载：`AppConfig::from_env()`，出错信息会指出具体环境变量。
 - 数据库连接：`db::connect()` 会打印后端类型与是否内存库。
-- 统一错误：任意 handler 返回 `AppError`，会自动转成 `{"error":{"code","message"}}`；`internal_error` 只写日志、不向客户端泄漏细节。
+- 统一错误：任意 handler 返回 `AppError`，会自动转成 `{"error":{"code","message"}}`；契约要求大写 `code` 与 `error.details`（见 [`api.md`](api.md) §1.3），当前实现仍输出小写 code 且字段校验使用 `error.fields`，实现业务接口前需按契约对齐；`INTERNAL` 只写日志、不向客户端泄漏细节。
 
 ## 代码规范
 
@@ -351,7 +351,7 @@ apps/server/src/
 | 新增前端页面 | `apps/web/app/pages/`（遵循 `apps/web/AGENTS.md` 的分层规则） |
 | 新增前端业务用例 | `apps/web/{domain,application,interface-adapters,infrastructure}/` |
 
-> 注意：`routes` 层只做参数解析与响应组装；业务逻辑放在 `service` 层，数据访问放在 `repository` 层（这两层随业务模块逐步引入，见 [`architecture.md`](architecture.md) 的分层设计）。
+> 注意：`routes` 层只做参数解析与响应组装；业务逻辑放在 `service` 层，数据访问放在 `repository` 层（这两层随业务模块逐步引入，见 [`architecture.md`](architecture.md) 的分层设计）。接口路径、请求/响应字段与错误码以 [`api.md`](api.md) 为准；产品范围与优先级以 [`prd.md`](prd.md) 为准。
 
 ## 新人上手路线
 
