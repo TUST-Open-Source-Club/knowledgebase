@@ -123,6 +123,7 @@
 |GET|`/api/v1/spaces/{id}`|空间成员|path `id`|`Space`|
 |PATCH|`/api/v1/spaces/{id}`|OWNER|body `{ name?, description? }`|`Space`|
 |DELETE|`/api/v1/spaces/{id}`|OWNER|path `id`|`204`（空间内文档一并删除，需前端二次确认）|
+|PUT|`/api/v1/spaces/{id}/public`|OWNER|body `{ public, slug? }`|`SpacePublic`（公开知识库开关与干净地址）|
 |GET|`/api/v1/spaces/{id}/members`|空间成员|query `page`、`page_size`|PageResult of `SpaceMember`|
 |POST|`/api/v1/spaces/{id}/members`|OWNER/ADMIN|body `{ user_id, role }`|`SpaceMember`|
 |PATCH|`/api/v1/spaces/{id}/members/{userId}`|OWNER/ADMIN|body `{ role }`|`SpaceMember`（OWNER 角色不可被修改）|
@@ -138,6 +139,8 @@
 |`owner_id`|string|
 |`my_role`|`SpaceRole`（当前用户在该空间的角色，仅列表/详情返回）|
 |`doc_count`|number|
+|`is_public`|boolean（是否为公开知识库）|
+|`public_slug`|string \| null（公开地址 slug）|
 |`created_at` / `updated_at`|string|
 
 **SpaceMember**
@@ -335,6 +338,7 @@ interface User extends UserBrief {
 interface Space {
   id: string; name: string; description: string;
   owner_id: string; my_role: SpaceRole; doc_count: number;
+  is_public: boolean; public_slug: string | null;
   created_at: string; updated_at: string;
 }
 
@@ -359,7 +363,7 @@ interface ShareLink {
 }
 
 interface PublicSpaceSummary {
-  token: string; space_id: string; name: string; description: string;
+  token: string; slug: string; space_id: string; name: string; description: string;
   doc_count: number; updated_at: string;
 }
 
@@ -412,8 +416,8 @@ interface AuditLog {
 |DELETE|`/api/v1/spaces/{id}/share`|OWNER/ADMIN|path `id`|`204`（撤销空间分享）|
 |GET|`/api/v1/public/documents/{token}`|公开|path `token`|`{ document: DocumentMeta, content: DocumentContent }`|
 |GET|`/api/v1/public/spaces`|公开|query `page`、`page_size`|PageResult of `PublicSpaceSummary`（首页探索）|
-|GET|`/api/v1/public/spaces/{token}`|公开|path `token`|`{ space: Space, documents: DocumentMeta[] }`|
-|GET|`/api/v1/public/spaces/{token}/documents/{doc_id}`|公开|path|`{ document, content }`|
+|GET|`/api/v1/public/spaces/{slug}`|公开|path `slug`（也兼容旧 share token）|`{ space: Space, documents: DocumentMeta[] }`|
+|GET|`/api/v1/public/spaces/{slug}/documents/{doc_id}`|公开|path|`{ document, content }`|
 
 `ShareLink`：`{ token, url, resource_type: "document" | "space", resource_id, created_at }`。前端分享页地址为 `/share/d/{token}` 与 `/share/s/{token}`；公开接口只读，撤销后返回 404。
 
@@ -439,6 +443,8 @@ interface AuditLog {
 |---|---|---|---|---|
 |GET|`/api/v1/site`|公开|\-|`SiteSettings`|
 |PATCH|`/api/v1/site`|站点管理员|`UpdateSiteSettingsInput`|`SiteSettings`|
+
+`SpacePublic`：`is_public`、`slug`、`url`。公开地址形如 `/p/{slug}`，不需要登录即可访问；关闭后立即失效。
 
 `SiteSettings`：`site_name`、`site_short_name`、`site_subtitle`、`site_description`、`logo_url`、`creator_name`、`creator_url`、`footer_text`、`contact_email`、`allow_registration`、`updated_at`。前端布局、页面标题、分享页与 SEO 元信息统一读取该配置。
 
