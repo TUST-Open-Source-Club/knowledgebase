@@ -149,11 +149,6 @@
         run: () => window.open(`/documents/${doc.id}`, '_blank'),
       },
       { label: '导出 Markdown', icon: '⇩', run: exportTreeDoc },
-      {
-        label: '权限设置',
-        icon: '⚿',
-        run: () => navigateTo(`/spaces/${sidebarSpaceId.value}#permissions`),
-      },
       { label: '删除', icon: '×', danger: true, run: deleteTreeDoc },
     ];
   });
@@ -206,11 +201,6 @@
     return [
       { label: '打开知识库', icon: '↗', run: () => navigateTo(`/spaces/${space.id}`) },
       { label: '重命名', icon: '✎', run: renameSidebarSpace },
-      {
-        label: '权限设置',
-        icon: '⚿',
-        run: () => navigateTo(`/spaces/${space.id}#permissions`),
-      },
       ...(space.my_role === 'OWNER'
         ? [{ label: '删除知识库', icon: '×', danger: true, run: deleteSidebarSpace }]
         : []),

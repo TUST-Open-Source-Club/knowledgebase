@@ -68,6 +68,7 @@
   let ydoc: Y.Doc | null = null;
   let provider: WebsocketProvider | null = null;
   let activeViewElement: HTMLElement | null = null;
+  let tableConverting = false;
 
   function updatePeers() {
     if (!provider) return;
@@ -163,18 +164,50 @@
     return table || math;
   }
 
+  function onEditorKeydown(event: KeyboardEvent) {
+    if (event.key !== 'Enter' || event.shiftKey || tableConverting) return;
+    const editor = get();
+    if (!editor) return;
+    editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const { state } = view;
+      const { $from } = state.selection;
+      if (!$from.parent.type.name.includes('paragraph')) return;
+      const text = $from.parent.textContent.trim();
+      const match = text.match(/^\|(.+)\|$/);
+      if (!match) return;
+      const cells = (match[1] ?? '').split('|').map((cell) => cell.trim());
+      if (cells.length < 2 || cells.some((cell) => cell === '---')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      tableConverting = true;
+      window.setTimeout(() => {
+        tableConverting = false;
+      }, 300);
+      const separator = `| ${cells.map(() => '---').join(' | ')} |`;
+      const emptyRow = `| ${cells.map(() => ' ').join(' | ')} |`;
+      const markdown = `${text}\n${separator}\n${emptyRow}`;
+      const start = $from.before();
+      const end = $from.after();
+      view.dispatch(state.tr.delete(start, end));
+      insert(markdown)(ctx);
+    });
+  }
+
   function attachViewListeners(dom: HTMLElement) {
     if (activeViewElement === dom) return;
     detachViewListeners();
     activeViewElement = dom;
     dom.addEventListener('paste', onEditorPaste);
     dom.addEventListener('input', onEditorInput);
+    dom.addEventListener('keydown', onEditorKeydown, true);
   }
 
   function detachViewListeners() {
     if (!activeViewElement) return;
     activeViewElement.removeEventListener('paste', onEditorPaste);
     activeViewElement.removeEventListener('input', onEditorInput);
+    activeViewElement.removeEventListener('keydown', onEditorKeydown, true);
     activeViewElement = null;
   }
 
@@ -661,6 +694,37 @@
     font-size: 1rem;
     line-height: 1.85;
     outline: none;
+  }
+
+  .markdown-editor :deep(.ProseMirror table) {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1rem 0;
+    font-size: 0.92rem;
+  }
+
+  .markdown-editor :deep(.ProseMirror th),
+  .markdown-editor :deep(.ProseMirror td) {
+    padding: 0.28rem 0.55rem !important;
+    border: 1px solid #e8e4dc;
+    vertical-align: top;
+    line-height: 1.4;
+  }
+
+  .markdown-editor :deep(.ProseMirror th) {
+    background: #faf8f4;
+    font-weight: 650;
+  }
+
+  .markdown-editor :deep(.ProseMirror th p),
+  .markdown-editor :deep(.ProseMirror td p) {
+    margin: 0 !important;
+    line-height: 1.4 !important;
+  }
+
+  .markdown-editor :deep(.ProseMirror th .ProseMirror-trailingBreak),
+  .markdown-editor :deep(.ProseMirror td .ProseMirror-trailingBreak) {
+    display: none;
   }
 
   .markdown-editor :deep(.ProseMirror h1) {

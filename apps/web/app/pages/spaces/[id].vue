@@ -25,6 +25,7 @@
   const shareUrl = ref('');
   const contextMenu = ref<{ x: number; y: number } | null>(null);
   const permissionPanel = ref<HTMLDetailsElement | null>(null);
+  const membersPanel = ref<HTMLElement | null>(null);
   const shareBusy = ref(false);
   const exporting = ref(false);
   const draggedId = ref<string | null>(null);
@@ -249,15 +250,13 @@
     }
   }
 
-  async function openPermissions() {
-    permissionPanel.value?.setAttribute('open', '');
-    permissionPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  function scrollToMembers() {
+    membersPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   const spaceMenuItems = computed(() => [
     ...(isOwner.value ? [{ label: '重命名知识库', icon: '✎', run: renameSpace }] : []),
     { label: '导出为 Markdown', icon: '⇩', run: exportSpace },
-    { label: '权限设置', icon: '⚿', run: openPermissions },
     { label: '分享知识库', icon: '↗', run: shareSpace },
     ...(isOwner.value ? [{ label: '删除知识库', icon: '×', danger: true, run: deleteSpace }] : []),
   ]);
@@ -485,49 +484,29 @@
         >
           <summary>权限设置 <span>空间 / 页面</span></summary>
           <p class="permission-hint">
-            空间角色决定空间内所有文档页面的读写权限；文档页面不单独设置权限。
+            空间角色决定空间内所有文档页面的读写权限；文档页面继承空间角色，不单独设权限。
           </p>
-          <table class="permission-table">
-            <thead>
-              <tr>
-                <th>操作</th>
-                <th>OWNER</th>
-                <th>ADMIN</th>
-                <th>EDITOR</th>
-                <th>VIEWER</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>查看文档</td>
-                <td>✓</td>
-                <td>✓</td>
-                <td>✓</td>
-                <td>✓</td>
-              </tr>
-              <tr>
-                <td>创建 / 编辑文档</td>
-                <td>✓</td>
-                <td>✓</td>
-                <td>✓</td>
-                <td>—</td>
-              </tr>
-              <tr>
-                <td>管理成员</td>
-                <td>✓</td>
-                <td>✓</td>
-                <td>—</td>
-                <td>—</td>
-              </tr>
-              <tr>
-                <td>空间设置 / 删除</td>
-                <td>✓</td>
-                <td>—</td>
-                <td>—</td>
-                <td>—</td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="role-list">
+            <div class="role-row">
+              <span class="role-chip owner">OWNER</span>
+              <div><strong>拥有者</strong><small>管理成员、修改空间、删除空间</small></div>
+            </div>
+            <div class="role-row">
+              <span class="role-chip admin">ADMIN</span>
+              <div><strong>管理员</strong><small>管理成员、编辑全部文档</small></div>
+            </div>
+            <div class="role-row">
+              <span class="role-chip editor">EDITOR</span>
+              <div><strong>编辑者</strong><small>创建、编辑和删除文档</small></div>
+            </div>
+            <div class="role-row">
+              <span class="role-chip viewer">VIEWER</span>
+              <div><strong>只读者</strong><small>只能查看空间内文档</small></div>
+            </div>
+          </div>
+          <button class="permission-link-button" type="button" @click="scrollToMembers">
+            管理成员 →
+          </button>
           <p class="permission-hint">
             公开分享链接是只读能力链接；在文档页点「分享」或此处「分享空间」生成，撤销后立即失效。
           </p>

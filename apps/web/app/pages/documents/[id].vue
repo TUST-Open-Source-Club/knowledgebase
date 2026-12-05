@@ -46,6 +46,32 @@
 
   let autosaveTimer: ReturnType<typeof setInterval> | null = null;
 
+  function repairMarkdown(value: string) {
+    // 旧编辑器把表格/公式里的特殊字符转义后存入了正文，读取时还原，
+    // 让 Milkdown 的 GFM / remark-math 解析器重新识别。
+    if (!value.includes('\\|') && !value.includes('\\$') && !value.includes('<br')) return value;
+    const lines = value.split('\n');
+    const repaired: string[] = [];
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i] ?? '';
+      repaired.push(line);
+      if (!line.includes('\\|') || !/^\s*\\?\|.*\\?\|\s*$/.test(line)) continue;
+      if (line.includes('<br')) continue;
+      const nextIndex = lines.findIndex((candidate, index) => index > i && candidate.trim() !== '');
+      const next = nextIndex === -1 ? '' : (lines[nextIndex]?.trim() ?? '');
+      if (next.startsWith('|')) continue;
+      const columns = line.replace(/\\\|/g, '|').split('|').slice(1, -1).length;
+      if (columns > 0)
+        repaired.push(`| ${Array.from({ length: columns }, () => '---').join(' | ')} |`);
+    }
+    return repaired
+      .join('\n')
+      .replace(/\\\|/g, '|')
+      .replace(/\\\$/g, '$')
+      .replace(/\\_/g, '_')
+      .replace(/<br\s*\/?>/gi, '\n');
+  }
+
   async function load() {
     loading.value = true;
     error.value = '';
@@ -69,8 +95,8 @@
       } catch {
         sidebarDocs.value = [];
       }
-      content.value = contentResult.content;
-      savedContent.value = contentResult.content;
+      content.value = repairMarkdown(contentResult.content);
+      savedContent.value = content.value;
       revision.value = contentResult.revision;
       versions.value = versionResult.items;
       versionTotal.value = versionResult.total;
@@ -264,11 +290,6 @@
     { label: '重命名文档', icon: '✎', run: renameFromMenu },
     { label: '导出 Markdown', icon: '⇩', run: exportDocument },
     { label: '分享只读链接', icon: '↗', run: shareDocument },
-    {
-      label: '权限设置',
-      icon: '⚿',
-      run: () => navigateTo(`/spaces/${meta.value?.space_id}#permissions`),
-    },
     { label: '删除文档', icon: '×', danger: true, run: deleteDocument },
   ]);
 
