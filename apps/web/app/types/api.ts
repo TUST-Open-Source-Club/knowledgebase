@@ -56,6 +56,7 @@ export interface DocumentMeta {
   title: string;
   format: 'markdown';
   revision: number;
+  sort_order: number;
   created_by: UserBrief;
   updated_by: UserBrief;
   created_at: string;
@@ -118,6 +119,35 @@ export interface MediaMeta {
   file_name: string;
   size: number;
   mime: string;
+  created_at: string;
+}
+
+export interface ShareLink {
+  token: string;
+  url: string;
+  resource_type: 'document' | 'space';
+  resource_id: string;
+  created_at: string;
+}
+
+export interface PublicDocument {
+  document: DocumentMeta;
+  content: DocumentContent;
+}
+
+export interface PublicSpace {
+  space: Space;
+  documents: DocumentMeta[];
+}
+
+export interface AuditLog {
+  id: string;
+  space_id: string;
+  actor: UserBrief;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  details: Record<string, unknown> | null;
   created_at: string;
 }
 

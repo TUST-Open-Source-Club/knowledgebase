@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import { ApiError } from '@infrastructure/http/client';
   import { documentApi, spaceApi, usersApi } from '@infrastructure/http/api';
-  import type { DocumentMeta, Space, SpaceMember, UserBrief } from '~/types/api';
+  import type { AuditLog, DocumentMeta, Space, SpaceMember, UserBrief } from '~/types/api';
 
   useHead({ title: '空间 · 开源协会知识库' });
   const route = useRoute();
@@ -20,6 +20,37 @@
   const selectedUser = ref<UserBrief | null>(null);
   const inviteRole = ref('EDITOR');
   const inviting = ref(false);
+  const auditLogs = ref<AuditLog[]>([]);
+  const shareUrl = ref('');
+  const shareBusy = ref(false);
+  const draggedId = ref<string | null>(null);
+
+  interface TreeItem {
+    doc: DocumentMeta;
+    depth: number;
+  }
+
+  const flattenedTree = computed<TreeItem[]>(() => {
+    const children = new Map<string, DocumentMeta[]>();
+    for (const doc of documents.value) {
+      const key = doc.parent_id ?? 'root';
+      const list = children.get(key) ?? [];
+      list.push(doc);
+      children.set(key, list);
+    }
+    const sortNodes = (nodes: DocumentMeta[]) =>
+      nodes.sort((a, b) => a.sort_order - b.sort_order || a.title.localeCompare(b.title));
+
+    const result: TreeItem[] = [];
+    const walk = (parent: string, depth: number) => {
+      for (const doc of sortNodes(children.get(parent) ?? [])) {
+        result.push({ doc, depth });
+        walk(doc.id, depth + 1);
+      }
+    };
+    walk('root', 0);
+    return result;
+  });
 
   const canManage = computed(
     () => space.value?.my_role === 'OWNER' || space.value?.my_role === 'ADMIN'
@@ -41,10 +72,60 @@
       documents.value = docResult.items;
       members.value = memberResult.items;
       trash.value = trashResult.items;
+      if (spaceResult.my_role === 'OWNER' || spaceResult.my_role === 'ADMIN') {
+        try {
+          auditLogs.value = (await spaceApi.audit(spaceId.value)).items;
+        } catch {
+          auditLogs.value = [];
+        }
+      }
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '加载空间失败';
     } finally {
       loading.value = false;
+    }
+  }
+
+  async function moveDocument(parentId: string | null) {
+    const id = draggedId.value;
+    draggedId.value = null;
+    if (!id || id === parentId) return;
+    try {
+      await documentApi.update(id, { parent_id: parentId ?? '' });
+      await load();
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '移动文档失败';
+    }
+  }
+
+  async function reorderDocument(doc: DocumentMeta, direction: -1 | 1) {
+    const siblings = documents.value
+      .filter((item) => item.parent_id === doc.parent_id)
+      .sort((a, b) => a.sort_order - b.sort_order);
+    const index = siblings.findIndex((item) => item.id === doc.id);
+    const swap = siblings[index + direction];
+    if (!swap) return;
+    try {
+      await Promise.all([
+        documentApi.update(doc.id, { sort_order: swap.sort_order }),
+        documentApi.update(swap.id, { sort_order: doc.sort_order }),
+      ]);
+      await load();
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '排序失败';
+    }
+  }
+
+  async function shareSpace() {
+    shareBusy.value = true;
+    try {
+      const link = await spaceApi.share(spaceId.value);
+      shareUrl.value = `${window.location.origin}/share/s/${link.token}`;
+      await navigator.clipboard?.writeText(shareUrl.value).catch(() => undefined);
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '创建分享链接失败';
+    } finally {
+      shareBusy.value = false;
     }
   }
 
@@ -166,10 +247,24 @@
         </div>
         <p class="subtitle">{{ space.description || '还没有描述' }}</p>
       </div>
-      <button v-if="isOwner" class="danger" type="button" @click="deleteSpace">删除空间</button>
+      <div class="head-actions">
+        <button
+          v-if="canManage"
+          class="secondary"
+          type="button"
+          :disabled="shareBusy"
+          @click="shareSpace"
+        >
+          {{ shareBusy ? '生成中…' : '分享空间' }}
+        </button>
+        <button v-if="isOwner" class="danger" type="button" @click="deleteSpace">删除空间</button>
+      </div>
     </header>
 
     <p v-if="error" class="alert">{{ error }}</p>
+    <p v-if="shareUrl" class="share-line">
+      空间只读链接：<a :href="shareUrl" target="_blank" rel="noreferrer">{{ shareUrl }}</a>
+    </p>
 
     <div class="columns">
       <main class="panel">
@@ -183,17 +278,52 @@
             {{ creatingDoc ? '创建中…' : '新建文档' }}
           </button>
         </form>
+        <div
+          class="tree-root"
+          :class="{ over: draggedId !== null }"
+          @dragover.prevent
+          @drop.prevent="moveDocument(null)"
+        >
+          拖到这里移到根目录
+        </div>
         <ul class="doc-list">
-          <li v-for="document in documents" :key="document.id">
-            <NuxtLink :to="`/documents/${document.id}`">
-              <span class="doc-title">{{ document.title }}</span>
+          <li
+            v-for="item in flattenedTree"
+            :key="item.doc.id"
+            :style="{ paddingLeft: `${item.depth * 1.2}rem` }"
+            draggable="true"
+            @dragstart="draggedId = item.doc.id"
+            @dragover.prevent
+            @drop.stop.prevent="moveDocument(item.doc.id)"
+          >
+            <NuxtLink :to="`/documents/${item.doc.id}`">
+              <span class="doc-title">{{ item.doc.title }}</span>
               <span class="doc-meta"
-                >v{{ document.revision }} · {{ document.updated_by.name }}</span
+                >v{{ item.doc.revision }} · {{ item.doc.updated_by.name }}</span
               >
             </NuxtLink>
+            <span class="tree-actions">
+              <button type="button" title="上移" @click.prevent="reorderDocument(item.doc, -1)">
+                ↑
+              </button>
+              <button type="button" title="下移" @click.prevent="reorderDocument(item.doc, 1)">
+                ↓
+              </button>
+            </span>
           </li>
         </ul>
         <p v-if="!loading && documents.length === 0" class="empty">还没有文档，创建第一篇吧。</p>
+        <details v-if="canManage" class="audit">
+          <summary>操作审计（最近 {{ auditLogs.length }} 条）</summary>
+          <ul>
+            <li v-for="log in auditLogs" :key="log.id">
+              <span
+                ><strong>{{ log.actor.name }}</strong> · {{ log.action }}</span
+              >
+              <time>{{ new Date(log.created_at).toLocaleString() }}</time>
+            </li>
+          </ul>
+        </details>
         <details v-if="trash.length" class="trash">
           <summary>回收站（{{ trash.length }}）</summary>
           <ul>

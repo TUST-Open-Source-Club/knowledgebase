@@ -8,7 +8,8 @@
 - 知识空间与成员角色（OWNER / ADMIN / EDITOR / VIEWER）；
 - Milkdown Markdown 编辑器、自动保存、历史版本、diff 与回滚；
 - 文档评论、全文搜索、回收站与还原；
-- 账号设置（昵称、头像、密码、TOTP）。
+- 账号设置（昵称、头像、密码、TOTP）；
+- 实时协作（Yjs WebSocket + 在线状态）、公开分享、操作审计、树形目录与拖拽排序。
 
 ## 技术栈
 

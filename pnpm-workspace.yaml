@@ -12,5 +12,6 @@ onlyBuiltDependencies:
 allowBuilds:
   '@parcel/watcher': true
   esbuild: true
+  leveldown: false
   unrs-resolver: true
   vue-demi: true

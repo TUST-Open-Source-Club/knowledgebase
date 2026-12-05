@@ -28,6 +28,10 @@
   const anchorStart = ref(0);
   const anchorEnd = ref(1);
   const commentError = ref('');
+  const showCollab = ref(false);
+  const shareUrl = ref('');
+  const shareBusy = ref(false);
+  const auth = useAuthStore();
   const draftAvailable = ref(false);
   const draftContent = ref('');
   const draftKey = computed(() => `kb.draft.${docId.value}`);
@@ -179,6 +183,36 @@
     } finally {
       uploading.value = false;
       input.value = '';
+    }
+  }
+
+  async function shareDocument() {
+    shareBusy.value = true;
+    error.value = '';
+    try {
+      const link = await documentApi.share(docId.value);
+      const url = `${window.location.origin}/share/d/${link.token}`;
+      shareUrl.value = url;
+      await navigator.clipboard?.writeText(url).catch(() => undefined);
+      status.value = '分享链接已复制';
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '创建分享链接失败';
+    } finally {
+      shareBusy.value = false;
+    }
+  }
+
+  async function saveCollab(value: string) {
+    try {
+      const saved = await documentApi.putContent(docId.value, value);
+      content.value = value;
+      savedContent.value = value;
+      revision.value = saved.revision;
+      dirty.value = false;
+      clearDraft();
+      status.value = `协作内容已保存 · v${saved.revision}`;
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '保存协作内容失败';
     }
   }
 
@@ -339,6 +373,12 @@
       />
       <div class="head-actions">
         <span class="save-status">{{ status || (dirty ? '有未保存修改' : '已保存') }}</span>
+        <button type="button" class="secondary" @click="showCollab = !showCollab">
+          {{ showCollab ? '关闭协作' : '实时协作' }}
+        </button>
+        <button type="button" class="secondary" :disabled="shareBusy" @click="shareDocument">
+          {{ shareBusy ? '生成中…' : '分享' }}
+        </button>
         <label class="upload" :class="{ disabled: uploading }">
           {{ uploading ? '上传中…' : '上传图片' }}
           <input
@@ -367,6 +407,12 @@
     </header>
 
     <p v-if="error" class="alert">{{ error }}</p>
+    <p v-if="shareUrl" class="share-line">
+      只读分享链接：<a :href="shareUrl" target="_blank" rel="noreferrer">{{ shareUrl }}</a>
+    </p>
+    <ClientOnly v-if="showCollab && meta">
+      <CollabEditor :doc-id="docId" :user-name="auth.user?.name || '匿名成员'" @save="saveCollab" />
+    </ClientOnly>
     <div v-if="draftAvailable" class="draft-banner">
       <span>检测到本地未保存草稿（可能是上次网络中断留下的）。</span>
       <div>
