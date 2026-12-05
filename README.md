@@ -5,7 +5,7 @@
 [![CI](https://github.com/TUST-Open-Source-Club/knowledgebase/actions/workflows/ci.yml/badge.svg)](https://github.com/TUST-Open-Source-Club/knowledgebase/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
-> **当前阶段**：P0/P1/P2 已实现（认证、用户、空间、文档与版本、评论、媒体、搜索、回收站、实时协作、分享、审计、树形目录），前端提供登录注册、空间与成员管理、Milkdown 文档编辑、版本历史、评论、搜索和账号安全设置；P2（Yjs 实时协作、公开分享、操作审计、树形目录）已实现。产品范围与优先级以 [`docs/prd.md`](docs/prd.md) 为准，接口契约以 [`docs/api.md`](docs/api.md) 为准。
+> **当前阶段**：P0/P1/P2 已实现（认证、用户、空间、文档与版本、评论、媒体、搜索、回收站、实时协作、分享、审计、树形目录），前端提供登录注册、空间与成员管理、Milkdown 文档编辑、版本历史、评论、搜索和账号安全设置；P2（Yjs 实时协作、公开分享、操作审计、树形目录、站点身份与两级账号管理）已实现。产品范围与优先级以 [`docs/prd.md`](docs/prd.md) 为准，接口契约以 [`docs/api.md`](docs/api.md) 为准。
 
 ## 项目目标
 
@@ -29,6 +29,8 @@
 | 评论、全文搜索 | P1 | ✅ 前后端已实现 |
 | 媒体附件（≤ 20MB，图片 / 视频 / 文件白名单） | P1 | ✅ 已实现（编辑器上传入口） |
 | 实时协作、公开分享、操作审计、树形目录 | P2 | ✅ 已实现 |
+| 站点身份自定义（名称、Logo、创建者、页脚） | P2 | ✅ 已实现 |
+| 两级账号权限、注册开关、手工建号、Excel 导入 | P2 | ✅ 已实现 |
 | 健康检查 `/healthz`、`/readyz` | P0 | ✅ 已实现 |
 
 完整能力矩阵与演进路线见 [`docs/architecture.md`](docs/architecture.md)。
@@ -49,7 +51,7 @@ flowchart LR
 
 - 前端 `apps/web`：Nuxt 4 渲染层 + Clean Architecture 四层业务内核，Markdown 编辑器使用 Milkdown。
 - 后端 `apps/server`：Axum HTTP 层 + SeaORM 数据访问，统一错误模型与中间件。
-- 迁移 `crates/migration`：SeaORM 迁移，11 张表，独立二进制执行。
+- 迁移 `crates/migration`：SeaORM 迁移，12 张表，独立二进制执行。
 - 同一份后端代码通过 `DATABASE_URL` 支持 PostgreSQL / MySQL / SQLite。
 
 ## 技术栈
@@ -89,7 +91,7 @@ tustosc-knowledgebase/
 │   │       ├── state.rs        # AppState
 │   │       ├── telemetry.rs    # tracing 初始化
 │   │       ├── routes/         # HTTP 入口（health 已实现）
-│   │       └── entities/       # SeaORM 实体（11 张表）
+│   │       └── entities/       # SeaORM 实体（12 张表）
 │   └── web/                    # Nuxt 4 前端（knowledgebase-web）
 │       ├── app/                # 页面、组件、布局、composable
 │       ├── domain/ · application/ · interface-adapters/ · infrastructure/
@@ -113,6 +115,8 @@ tustosc-knowledgebase/
 ```
 
 ## 快速开始
+
+> 首个注册用户自动成为站点管理员；站点身份、注册开关、账号管理与 Excel 导入都在左侧「系统管理」中。
 
 ### 前置工具链
 
@@ -225,7 +229,7 @@ pnpm --filter knowledgebase-web dev
 
 - **P0（已完成）**：认证闭环、空间与成员、文档 CRUD + 乐观锁、历史版本与回滚、Milkdown 编辑器与自动保存。
 - **P1（已完成主体）**：评论、媒体附件、全文搜索、回收站界面、离线草稿恢复与限流；版本保留策略待补。
-- **P2（已完成）**：Yjs 实时协作与在线状态、公开只读分享、操作审计、树形目录与拖拽排序。
+- **P2（已完成）**：Yjs 实时协作与在线状态、公开只读分享、操作审计、树形目录与拖拽排序、站点身份自定义与两级账号管理。
 
 详见 [`docs/architecture.md#演进路线图`](docs/architecture.md#演进路线图)。
 

@@ -304,7 +304,7 @@ cargo test -p knowledgebase-server     # 只测 server
 cargo test -p knowledgebase-migration  # 只测迁移相关
 ```
 
-现有测试分两类：模块内的 `#[cfg(test)] mod tests`（配置解析、数据库 URL 判定、错误模型、密码 / TOTP 加密等），以及 `apps/server/tests/` 下的集成测试：`health.rs` 覆盖路由装配、`/healthz`、`/readyz`、JSON 404 与 `x-request-id`；`api.rs` 覆盖注册登录、2FA、空间成员、文档内容与乐观锁、版本 diff / 回滚、评论、媒体上传与搜索主链路。
+现有测试分两类：模块内的 `#[cfg(test)] mod tests`（配置解析、数据库 URL 判定、错误模型、密码 / TOTP 加密等），以及 `apps/server/tests/` 下的集成测试：`health.rs` 覆盖路由装配、`/healthz`、`/readyz`、JSON 404 与 `x-request-id`；`api.rs` 覆盖注册登录、2FA、空间成员、文档内容与乐观锁、版本 diff / 回滚、评论、媒体上传、搜索、树形目录、分享、审计、站点身份、两级账号管理、自动保存不生成版本等主链路。
 
 - **单元测试**：纯逻辑，不连数据库。例如 `config`、`error`、`db::is_in_memory_sqlite`。
 - **集成测试**：需要数据库时优先使用 SQLite 内存库：

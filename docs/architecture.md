@@ -2,7 +2,7 @@
 
 本文描述「类语雀知识库」的整体架构：系统目标、后端分层、关键流程、数据模型、多数据库策略、横切关注点和演进路线。
 
-> **当前阶段说明**：仓库处于 **P0/P1/P2 已实现阶段**。已实现：Rust workspace、配置加载、多数据库连接、迁移、统一错误模型、请求 ID / 日志 / 超时 / CORS 中间件、健康检查、11 张表及 SeaORM 实体，以及认证、用户、空间、文档、版本、评论、媒体、搜索接口；前端提供登录注册、空间与成员、Milkdown 编辑、版本、评论、搜索与账号设置页面。P2（Yjs 实时协作、公开分享、操作审计、树形目录）已实现。**产品范围与优先级以 [`prd.md`](prd.md) 为准，接口路径、字段与错误码以 [`api.md`](api.md) 为准**；源码是最终事实来源。
+> **当前阶段说明**：仓库处于 **P0/P1/P2 已实现阶段**。已实现：Rust workspace、配置加载、多数据库连接、迁移、统一错误模型、请求 ID / 日志 / 超时 / CORS 中间件、健康检查、12 张表及 SeaORM 实体，以及认证、用户、空间、文档、版本、评论、媒体、搜索接口；前端提供登录注册、空间与成员、Milkdown 编辑、版本、评论、搜索与账号设置页面。P2（Yjs 实时协作、公开分享、操作审计、树形目录、站点身份与账号管理）已实现。**产品范围与优先级以 [`prd.md`](prd.md) 为准，接口路径、字段与错误码以 [`api.md`](api.md) 为准**；源码是最终事实来源。
 
 ## 目录
 
@@ -59,7 +59,7 @@
 | 文档 CRUD | Markdown 全量内容，同空间标题唯一，软删除 | P0 | ✅ 已实现 |
 | Markdown 编辑器 | Milkdown，全量 Markdown 与常用块 | P0 | ✅ 已接入 |
 | 内容读写与乐观锁 | `GET` / `PUT` / `PATCH`，`base_rev` 冲突返回 409 | P0 | ✅ 已实现 |
-| 自动保存 + 手动保存 | 每次保存生成版本 | P0 | ✅ 已实现 |
+| 自动保存 + 手动保存 | 自动保存只更新正文，手动保存生成版本 | P0 | ✅ 已实现 |
 | 历史版本 | 列表、查看、diff、回滚 | P0 | ✅ 已实现 |
 | 权限控制 | 服务端按空间角色鉴权，不可见资源返回 404 | P0 | ✅ 已实现 |
 | 健康检查 | `/healthz`、`/readyz` | P0 | **已实现** |
@@ -73,6 +73,9 @@
 | 公开分享 | 文档 / 空间只读公开链接 | P2 | ✅ 已实现 |
 | 操作审计 | 删除、回滚、成员变更留痕 | P2 | ✅ 已实现 |
 | 树形目录 | `documents.parent_id` 自关联与拖拽排序 | P2 | ✅ 已实现 |
+| 站点身份自定义 | 站点名称、Logo、描述、创建者、页脚 | P2 | ✅ 已实现 |
+| 两级账号权限 | 站点管理员 / 普通用户；账号管理与注册开关 | P2 | ✅ 已实现 |
+| Excel 批量导入 | 管理员批量创建账号 | P2 | ✅ 已实现 |
 
 ## 系统总览
 
@@ -176,7 +179,7 @@ apps/server/src/
 │   └── health.rs
 ├── service/         # 认证、空间、文档、版本、评论、媒体、搜索用例
 ├── repository/      # 可复用查询（按模块逐步下沉）
-└── entities/        # 11 张表的 SeaORM 实体
+└── entities/        # 12 张表的 SeaORM 实体
 ```
 
 新增模块时在 `routes/mod.rs` 的 `api_router()` 中挂载，并保持 `routes → service → repository → entities` 的依赖方向。
@@ -312,7 +315,7 @@ sequenceDiagram
 - **条件更新是乐观锁的核心**：`WHERE revision = ?` 与 `revision = revision + 1` 在一条 SQL 内完成，影响行数为 0 即版本冲突，返回 `409 CONFLICT`，`details.revision` 携带服务端最新版本号（见 [`api.md`](api.md) §5.2）。
 - **全量保存走 PUT**：`PUT /documents/{id}/content` 按契约只接收 `{ content }`，返回 `DocumentContent`，适合整篇覆盖；需要冲突检测的自动保存 / 手动保存走 `PATCH`，携带 `base_rev` 与 `ops`。
 - 冲突处理：契约只要求返回 409，是否自动合并由前端决定；v1 先提示「文档已更新」，提供重新加载（丢弃本地）或手动合并。
-- 快照与正文更新在**同一事务**，保证「有正文必有对应版本」；每次 `PUT` / `PATCH` 成功保存都生成版本。
+- 正文更新与版本快照在**同一事务**；`create_version` 默认 `true`，自动保存 / 协作回写传 `false` 只更新正文与 `revision`，手动保存生成可回滚版本。
 - `PATCH` 的字符偏移基于 UTF-8 字符串，与 Milkdown 序列化输出对齐（见 [`api.md`](api.md) §5.2、§12）。
 - `size_bytes` 存内容 UTF-8 字节数，对应 `VersionMeta.size`，供版本列表展示，避免列表接口读取 `content` 大字段。
 
@@ -421,6 +424,7 @@ erDiagram
 
     users {
         bigint id PK
+        boolean is_site_admin "站点管理员"
         varchar email UK
         varchar password_hash
         varchar name
@@ -528,6 +532,20 @@ erDiagram
         text details "nullable JSON"
         timestamptz created_at
     }
+    site_settings {
+        int id PK "固定为 1"
+        varchar site_name
+        varchar site_short_name
+        varchar site_subtitle
+        varchar site_description
+        varchar logo_url
+        varchar creator_name
+        varchar creator_url
+        varchar footer_text
+        varchar contact_email
+        boolean allow_registration
+        timestamptz updated_at
+    }
 ```
 
 ### 通用约定
@@ -555,6 +573,7 @@ erDiagram
 | `totp_enabled` | boolean | NOT NULL, DEFAULT false | 是否启用两步验证 |
 | `is_disabled` | boolean | NOT NULL, DEFAULT false | 封禁标记 |
 | `token_version` | int | NOT NULL, DEFAULT 0 | 改密码时 +1，使旧令牌失效 |
+| `is_site_admin` | boolean | NOT NULL, DEFAULT false | 站点管理员；可管理账号与站点身份 |
 | `created_at` / `updated_at` | timestamptz | NOT NULL | 创建 / 更新时间 |
 
 索引：`email` 唯一索引（由 `unique_key` 生成）。
@@ -700,6 +719,22 @@ erDiagram
 | `created_at` | timestamptz | NOT NULL | 时间 |
 
 索引：`idx_audit_logs_space_created (space_id, created_at)`。仅 OWNER / ADMIN 可查询。
+
+#### 12. `site_settings` — 站点身份（P2）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `id` | integer | PK | 固定为 1 的单例行 |
+| `site_name` / `site_short_name` | varchar(128) / varchar(64) | NOT NULL | 站点全称 / 简称 |
+| `site_subtitle` / `site_description` | varchar(128) / varchar(512) | NOT NULL | 副标题 / 描述 |
+| `logo_url` | varchar(512) | NOT NULL | Logo / favicon 地址 |
+| `creator_name` / `creator_url` | varchar(255) / varchar(512) | NOT NULL | 创建者 / 组织身份 |
+| `footer_text` | varchar(255) | NOT NULL | 页脚文案 |
+| `contact_email` | varchar(255) | NOT NULL, DEFAULT `''` | 联系邮箱 |
+| `allow_registration` | boolean | NOT NULL, DEFAULT true | 是否允许公开注册 |
+| `updated_at` | timestamptz | NOT NULL | 更新时间 |
+
+仅站点管理员可写；公开 `GET /site` 与 SSR 页面读取。首个用户自动成为站点管理员，并保证至少保留一个可用管理员。
 
 ## 多数据库策略
 
@@ -926,7 +961,7 @@ flowchart LR
 
 - [x] Rust virtual workspace、pnpm workspace monorepo 骨架
 - [x] 配置加载、多数据库连接池、迁移执行、统一错误模型、日志、请求 ID、超时、CORS、健康检查
-- [x] 11 张表迁移 + SeaORM 实体
+- [x] 12 张表迁移 + SeaORM 实体
 - [x] 三种数据库方言兼容（MySQL 部分唯一索引用生成列替代）
 - [x] 认证：注册、登录、TOTP 登录挑战、刷新令牌轮换、登出、改密码、个人资料
 - [x] 空间：CRUD、成员管理、角色判定、平铺文档列表
@@ -953,6 +988,7 @@ flowchart LR
 - [x] 公开分享（文档 / 空间只读链接）
 - [x] 操作审计（删除、回滚、成员变更）
 - [x] 树形目录（`parent_id` 启用，拖拽排序）
+- [x] 站点身份自定义、两级账号权限、注册开关、Excel 批量导入
 - [ ] 工程增强：可观测性（Prometheus / OpenTelemetry）、多实例部署、导入导出
 
 ## 术语表

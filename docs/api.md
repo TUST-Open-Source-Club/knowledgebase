@@ -1,6 +1,6 @@
 # 前后端接口文档
 
-**版本**：v0\.1（设计稿）　**日期**：2026\-09\-16　**项目**：KnowledgeBase / Firmament（类语雀文档协作平台）**状态**：v0.1 契约；P0/P1 接口已由 Rust 后端实现并通过集成测试，P2（Yjs 实时协作、公开分享、操作审计、树形目录）已实现。实现过程中如有变更需同步修订本文档。**输入**：[项目总览](https://dcnj5nferhi3.feishu.cn/wiki/VOT5wyPwhixkJykVPnYcSVkJnKc)、前端排期（阶段二提及的 `/documents/:id/content`、`/spaces/*`、`/spaces/:id/members` 等路径）。
+**版本**：v0\.1（设计稿）　**日期**：2026\-09\-16　**项目**：KnowledgeBase / Firmament（类语雀文档协作平台）**状态**：v0.1 契约；P0/P1 接口已由 Rust 后端实现并通过集成测试，P2（Yjs 实时协作、公开分享、操作审计、树形目录）、站点身份配置与两级账号管理已实现。实现过程中如有变更需同步修订本文档。**输入**：[项目总览](https://dcnj5nferhi3.feishu.cn/wiki/VOT5wyPwhixkJykVPnYcSVkJnKc)、前端排期（阶段二提及的 `/documents/:id/content`、`/spaces/*`、`/spaces/:id/members` 等路径）。
 
 ## 1\. 概述
 
@@ -16,7 +16,7 @@
 
 ### 1\.2 认证
 
-- 除登录/注册外，所有接口需要 `Authorization: Bearer <access_token>`。
+- 除登录/注册、公开分享与 `GET /site` 外，所有接口需要 `Authorization: Bearer <access_token>`。
 
 - 双 Token：`access_token`（2 小时）\+ `refresh_token`（30 天，建议 httpOnly Cookie，见 §12 待定事项）。
 
@@ -64,7 +64,7 @@
 
 |方法|路径|权限|请求体|响应|
 |---|---|---|---|---|
-|POST|`/api/v1/auth/register`|公开|`RegisterInput`|`AuthTokens` \+ `User`|
+|POST|`/api/v1/auth/register`|公开（站点关闭注册时返回 403）|`RegisterInput`|`AuthTokens` \+ `User`|
 |POST|`/api/v1/auth/login`|公开|`{ email, password }`|`AuthTokens` \+ `User`；若开启 2FA 则 401 `TWO_FACTOR_REQUIRED`|
 |POST|`/api/v1/auth/login/2fa`|公开|`{ challenge_id, code }`|`AuthTokens` \+ `User`|
 |POST|`/api/v1/auth/refresh`|公开（携 refresh\_token）|`{ refresh_token }`|`AuthTokens`|
@@ -109,6 +109,7 @@
 |`name`|string|
 |`avatar_url`|string|
 |`totp_enabled`|boolean（仅本人）|
+|`is_site_admin`|boolean（是否站点管理员；管理员可管理账号与站点身份）|
 |`created_at`|string|
 
 ## 4\. 空间模块 `/spaces`
@@ -184,11 +185,13 @@
 
 ### 5\.2 文档内容
 
+> `create_version` 默认 `true`；自动保存 / 实时协作回写可传 `false`，只更新正文与 `revision`，不生成历史快照。手动保存传 `true` 生成可回滚版本。
+
 |方法|路径|权限|请求/参数|响应|
 |---|---|---|---|---|
 |GET|`/api/v1/documents/{id}/content`|空间成员|path `id`|`DocumentContent`（全量 Markdown）|
-|PUT|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ content }`|`DocumentContent`（全量覆盖保存）|
-|PATCH|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ base_rev, ops }`|`{ revision }`（局部更新，乐观锁）|
+|PUT|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ content, create_version? }`|`DocumentContent`（全量覆盖保存）|
+|PATCH|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ base_rev, ops, create_version? }`|`{ revision }`（局部更新，乐观锁）|
 
 **DocumentContent**
 
@@ -325,6 +328,7 @@ interface UserBrief { id: string; name: string; avatar_url: string }
 interface User extends UserBrief {
   email: string;
   totp_enabled: boolean;
+  is_site_admin: boolean;
   created_at: string;
 }
 
@@ -351,6 +355,24 @@ interface ShareLink {
   url: string;
   resource_type: 'document' | 'space';
   resource_id: string;
+  created_at: string;
+}
+
+interface PublicSpaceSummary {
+  token: string; space_id: string; name: string; description: string;
+  doc_count: number; updated_at: string;
+}
+
+interface SiteSettings {
+  site_name: string; site_short_name: string; site_subtitle: string;
+  site_description: string; logo_url: string;
+  creator_name: string; creator_url: string; footer_text: string;
+  contact_email: string; allow_registration: boolean; updated_at: string;
+}
+
+interface AdminUser {
+  id: string; email: string; name: string; avatar_url: string;
+  totp_enabled: boolean; is_disabled: boolean; is_site_admin: boolean;
   created_at: string;
 }
 
@@ -389,6 +411,7 @@ interface AuditLog {
 |POST|`/api/v1/spaces/{id}/share`|OWNER/ADMIN|path `id`|`ShareLink`（已存在则复用）|
 |DELETE|`/api/v1/spaces/{id}/share`|OWNER/ADMIN|path `id`|`204`（撤销空间分享）|
 |GET|`/api/v1/public/documents/{token}`|公开|path `token`|`{ document: DocumentMeta, content: DocumentContent }`|
+|GET|`/api/v1/public/spaces`|公开|query `page`、`page_size`|PageResult of `PublicSpaceSummary`（首页探索）|
 |GET|`/api/v1/public/spaces/{token}`|公开|path `token`|`{ space: Space, documents: DocumentMeta[] }`|
 |GET|`/api/v1/public/spaces/{token}/documents/{doc_id}`|公开|path|`{ document, content }`|
 
@@ -401,3 +424,36 @@ interface AuditLog {
 |GET|`/api/v1/spaces/{id}/audit`|OWNER/ADMIN|query `page`、`page_size`|PageResult of `AuditLog`|
 
 `AuditLog`：`{ id, space_id, actor: UserBrief, action, target_type, target_id, details, created_at }`。记录的动作包括 `document.delete`、`document.restore`、`version.rollback`、`member.add`、`member.update`、`member.remove`、`space.update`、`share.create`、`share.revoke`。
+
+## 14\. 站点身份与账号管理（P2）
+
+### 14\.1 两级权限
+
+- **站点管理员**（`users.is_site_admin = true`）：可修改站点身份、管理全部账号、分配/取消管理员，创建账号，导入 Excel。
+- **普通用户**：使用空间与文档功能，不能访问 `/api/v1/site` 的写接口或 `/api/v1/admin/*`。
+- 首个注册用户自动成为站点管理员；系统始终至少保留一个可用的站点管理员。
+
+### 14\.2 站点身份
+
+|方法|路径|权限|请求/参数|响应|
+|---|---|---|---|---|
+|GET|`/api/v1/site`|公开|\-|`SiteSettings`|
+|PATCH|`/api/v1/site`|站点管理员|`UpdateSiteSettingsInput`|`SiteSettings`|
+
+`SiteSettings`：`site_name`、`site_short_name`、`site_subtitle`、`site_description`、`logo_url`、`creator_name`、`creator_url`、`footer_text`、`contact_email`、`allow_registration`、`updated_at`。前端布局、页面标题、分享页与 SEO 元信息统一读取该配置。
+
+### 14\.3 账号管理
+
+|方法|路径|权限|请求/参数|响应|
+|---|---|---|---|---|
+|GET|`/api/v1/admin/users`|站点管理员|query `q?`、`page`、`page_size`|PageResult of `AdminUser`|
+|POST|`/api/v1/admin/users`|站点管理员|`{ email, name, password?, is_site_admin? }`|`{ user: AdminUser, temporary_password? }`|
+|PATCH|`/api/v1/admin/users/{id}`|站点管理员|`{ name?, is_disabled?, is_site_admin? }`|`AdminUser`|
+|POST|`/api/v1/admin/users/{id}/reset-password`|站点管理员|\-|`{ password }`（临时密码只返回一次）|
+|POST|`/api/v1/admin/users/import`|站点管理员|multipart `file`（.xlsx / .xls）|`{ created, skipped, errors, temporary_passwords }`|
+
+`AdminUser`：`id`、`email`、`name`、`avatar_url`、`totp_enabled`、`is_disabled`、`is_site_admin`、`created_at`。
+
+Excel 列顺序：`email | name | password（可选） | is_site_admin（可选）`；第一行可为表头（email / 邮箱）。空密码会生成临时密码并在响应中返回一次。单次最多导入 1000 行。
+
+`allow_registration = false` 时，公开注册返回 `403 FORBIDDEN`，账号只能由站点管理员手工创建或 Excel 导入。
