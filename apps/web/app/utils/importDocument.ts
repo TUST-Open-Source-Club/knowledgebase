@@ -9,6 +9,32 @@ const turndown = new TurndownService({
 });
 turndown.use(gfm);
 
+function tableToMarkdown(node: HTMLElement): string {
+  const rows = Array.from(node.querySelectorAll('tr'))
+    .map((row) =>
+      Array.from(row.children)
+        .filter((cell) => cell.tagName === 'TD' || cell.tagName === 'TH')
+        .map((cell) => (cell.textContent ?? '').replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|'))
+    )
+    .filter((row) => row.length > 0);
+  if (rows.length === 0) return '';
+  const columns = Math.max(...rows.map((row) => row.length));
+  const normalize = (row: string[]) => [
+    ...row,
+    ...Array.from({ length: columns - row.length }, () => ''),
+  ];
+  const header = normalize(rows[0] ?? []);
+  const body = rows.slice(1).map(normalize);
+  return `\n| ${header.join(' | ')} |\n| ${header.map(() => '---').join(' | ')} |\n${body
+    .map((row) => `| ${row.join(' | ')} |`)
+    .join('\n')}\n`;
+}
+
+turndown.addRule('wordTable', {
+  filter: 'table',
+  replacement: (_content, node) => tableToMarkdown(node as HTMLElement),
+});
+
 /** 把 Markdown / Word (.docx) 文件转成可直接保存的 Markdown。 */
 export async function fileToMarkdown(file: File): Promise<string> {
   const name = file.name.toLowerCase();

@@ -526,7 +526,7 @@
       <aside class="side-stack">
         <section class="panel panel-pad">
           <div class="panel-head">
-            <h2>成员</h2>
+            <h2>成员与权限</h2>
             <span class="meta">{{ members.length }} 人</span>
           </div>
           <ul class="member-list">
@@ -594,29 +594,41 @@
           </form>
         </section>
 
-        <details v-if="space" id="public" class="panel panel-pad disclosure public-panel">
+        <details v-if="space" id="public" class="panel disclosure public-panel" open>
           <summary>
-            公开知识库 <span>{{ space.is_public ? '已公开' : '未公开' }}</span>
+            <span>公开知识库</span>
+            <span class="status-pill" :class="space.is_public ? 'online' : 'offline'">
+              {{ space.is_public ? '已公开' : '未公开' }}
+            </span>
           </summary>
-          <p class="permission-hint">
-            开启后任何人不登录即可通过公开链接阅读。地址使用可读 slug，不含登录
-            token；关闭后立即失效。
-          </p>
-          <template v-if="isOwner">
-            <p v-if="publicNote" class="public-note">{{ publicNote }}</p>
-            <div v-if="space.is_public && publicUrl" class="public-url-row">
-              <code>{{ publicUrl }}</code>
-              <button type="button" @click="copyPublicUrl">复制链接</button>
-            </div>
-            <div class="public-form">
-              <label class="field">
-                <span>公开地址 slug</span>
-                <input
-                  v-model="publicSlug"
-                  class="input"
-                  maxlength="64"
-                  placeholder="例如 frontend-handbook"
-                />
+          <div class="panel-body">
+            <p class="panel-intro">
+              开启后，任何人不登录即可通过公开链接阅读。地址使用可读 slug，关闭后立即失效。
+            </p>
+            <template v-if="isOwner">
+              <div v-if="space.is_public && publicUrl" class="public-url-card">
+                <span class="url-label">公开链接</span>
+                <div class="url-line">
+                  <code>{{ publicUrl }}</code>
+                  <button class="copy-button" type="button" @click="copyPublicUrl">
+                    {{ publicNote === '公开链接已复制。' ? '已复制' : '复制' }}
+                  </button>
+                </div>
+              </div>
+              <p v-if="publicNote && publicNote !== '公开链接已复制。'" class="public-note">
+                {{ publicNote }}
+              </p>
+              <label class="field public-slug-field">
+                <span>公开地址</span>
+                <div class="slug-input">
+                  <span class="slug-prefix">/p/</span>
+                  <input
+                    v-model="publicSlug"
+                    class="input"
+                    maxlength="64"
+                    placeholder="例如 frontend-handbook"
+                  />
+                </div>
               </label>
               <div class="public-actions">
                 <button
@@ -625,11 +637,11 @@
                   :disabled="publicSaving"
                   @click="savePublic"
                 >
-                  {{ space.is_public ? '保存公开地址' : '设为公开' }}
+                  {{ publicSaving ? '保存中…' : space.is_public ? '保存地址' : '设为公开' }}
                 </button>
                 <button
                   v-if="space.is_public"
-                  class="btn btn-ghost btn-sm"
+                  class="btn btn-ghost btn-sm danger-text"
                   type="button"
                   :disabled="publicSaving"
                   @click="disablePublic"
@@ -637,44 +649,40 @@
                   关闭公开
                 </button>
               </div>
-            </div>
-          </template>
-          <p v-else class="permission-hint">只有空间拥有者可以设置公开访问。</p>
+            </template>
+            <p v-else class="panel-intro">只有空间拥有者可以设置公开访问。</p>
+          </div>
         </details>
 
-        <details
-          id="permissions"
-          ref="permissionPanel"
-          class="panel panel-pad disclosure permission-panel"
-        >
-          <summary>权限设置 <span>空间 / 页面</span></summary>
-          <p class="permission-hint">
-            空间角色决定空间内所有文档页面的读写权限；文档页面继承空间角色，不单独设权限。
-          </p>
-          <div class="role-list">
-            <div class="role-row">
-              <span class="role-chip owner">OWNER</span>
-              <div><strong>拥有者</strong><small>管理成员、修改空间、删除空间</small></div>
+        <details id="permissions" ref="permissionPanel" class="panel disclosure permission-panel">
+          <summary>权限设置 <span class="summary-note">空间 / 页面</span></summary>
+          <div class="panel-body">
+            <p class="permission-hint">
+              空间角色决定空间内所有文档页面的读写权限；文档页面继承空间角色，不单独设权限。
+            </p>
+            <div class="role-list">
+              <div class="role-row">
+                <span class="role-chip owner">OWNER</span>
+                <div><strong>拥有者</strong><small>管理成员、修改空间、删除空间</small></div>
+              </div>
+              <div class="role-row">
+                <span class="role-chip admin">ADMIN</span>
+                <div><strong>管理员</strong><small>管理成员、编辑全部文档</small></div>
+              </div>
+              <div class="role-row">
+                <span class="role-chip editor">EDITOR</span>
+                <div><strong>编辑者</strong><small>创建、编辑和删除文档</small></div>
+              </div>
+              <div class="role-row">
+                <span class="role-chip viewer">VIEWER</span>
+                <div><strong>只读者</strong><small>只能查看空间内文档</small></div>
+              </div>
             </div>
-            <div class="role-row">
-              <span class="role-chip admin">ADMIN</span>
-              <div><strong>管理员</strong><small>管理成员、编辑全部文档</small></div>
-            </div>
-            <div class="role-row">
-              <span class="role-chip editor">EDITOR</span>
-              <div><strong>编辑者</strong><small>创建、编辑和删除文档</small></div>
-            </div>
-            <div class="role-row">
-              <span class="role-chip viewer">VIEWER</span>
-              <div><strong>只读者</strong><small>只能查看空间内文档</small></div>
-            </div>
+            <button class="permission-link-button" type="button" @click="scrollToMembers">
+              管理成员 →
+            </button>
+            <p class="permission-hint compact">公开分享链接是只读能力链接，撤销后立即失效。</p>
           </div>
-          <button class="permission-link-button" type="button" @click="scrollToMembers">
-            管理成员 →
-          </button>
-          <p class="permission-hint">
-            公开分享链接是只读能力链接；在文档页点「分享」或此处「分享空间」生成，撤销后立即失效。
-          </p>
         </details>
 
         <details v-if="canManage" class="panel panel-pad disclosure">
@@ -1073,6 +1081,251 @@
   .small {
     font-size: 0.72rem;
   }
+
+  .public-panel,
+  .permission-panel {
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .public-panel summary,
+  .permission-panel summary {
+    padding: 1rem 1.1rem;
+    border-bottom: 1px solid #f3f1ec;
+  }
+
+  .public-panel summary > span:first-child,
+  .permission-panel summary > span:first-child {
+    color: var(--ink);
+    font-size: 0.86rem;
+    font-weight: 700;
+  }
+
+  .summary-note {
+    color: #a8acb4;
+    font-size: 0.65rem !important;
+    font-weight: 400;
+  }
+
+  .status-pill {
+    padding: 0.2rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.62rem !important;
+    font-weight: 650;
+  }
+
+  .status-pill.online {
+    background: #e7f4ec;
+    color: #2f6b48;
+  }
+
+  .status-pill.offline {
+    background: #f0f0f2;
+    color: #8b8f97;
+  }
+
+  .panel-body {
+    display: grid;
+    gap: 0.75rem;
+    padding: 0.9rem 1.1rem 1.1rem;
+  }
+
+  .panel-intro {
+    margin: 0;
+    color: var(--muted-ink);
+    font-size: 0.72rem;
+    line-height: 1.7;
+  }
+
+  .public-url-card {
+    display: grid;
+    gap: 0.35rem;
+    padding: 0.65rem 0.7rem;
+    border: 1px solid #ece8e1;
+    border-radius: 8px;
+    background: #fbfaf8;
+  }
+
+  .url-label {
+    color: #a3a7af;
+    font-size: 0.58rem;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .url-line {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .url-line code {
+    overflow: hidden;
+    flex: 1;
+    min-width: 0;
+    color: var(--ink-soft);
+    font-size: 0.7rem;
+    line-height: 1.5;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .copy-button {
+    flex: 0 0 auto;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid #e7e3dc;
+    border-radius: 5px;
+    background: #fff;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.65rem;
+    font-weight: 650;
+    cursor: pointer;
+  }
+
+  .public-note {
+    margin: 0;
+    color: #2f6b48;
+    font-size: 0.7rem;
+    line-height: 1.6;
+  }
+
+  .public-slug-field {
+    gap: 0.35rem;
+  }
+
+  .slug-input {
+    display: flex;
+    overflow: hidden;
+    align-items: center;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #fff;
+  }
+
+  .slug-input:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgb(232 111 79 / 12%);
+  }
+
+  .slug-prefix {
+    padding: 0.45rem 0 0.45rem 0.65rem;
+    color: #a3a7af;
+    font-size: 0.76rem;
+  }
+
+  .slug-input .input {
+    padding-left: 0.1rem;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .public-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  .danger-text {
+    color: #b42318;
+  }
+
+  .permission-hint {
+    margin: 0;
+    color: var(--muted-ink);
+    font-size: 0.7rem;
+    line-height: 1.65;
+  }
+
+  .permission-hint.compact {
+    padding-top: 0.55rem;
+    border-top: 1px solid #f3f1ec;
+    color: #a3a7af;
+    font-size: 0.65rem;
+  }
+
+  .role-list {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .role-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.7rem;
+    padding: 0.6rem 0.65rem;
+    border: 1px solid #f1eee9;
+    border-radius: 8px;
+    background: #fcfbf9;
+  }
+
+  .role-chip {
+    flex: 0 0 auto;
+    min-width: 3.6rem;
+    padding: 0.22rem 0.35rem;
+    border-radius: 4px;
+    font-size: 0.56rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-align: center;
+  }
+
+  .role-chip.owner {
+    background: #fde8e2;
+    color: #b44a31;
+  }
+
+  .role-chip.admin {
+    background: #e8eefb;
+    color: #3d5a9a;
+  }
+
+  .role-chip.editor {
+    background: #e7f4ec;
+    color: #2f6b48;
+  }
+
+  .role-chip.viewer {
+    background: #f0f0f2;
+    color: #6b7280;
+  }
+
+  .role-row > div {
+    display: grid;
+    flex: 1;
+    gap: 0.12rem;
+    min-width: 0;
+  }
+
+  .role-row strong {
+    display: block;
+    color: var(--ink-soft);
+    font-size: 0.74rem;
+    line-height: 1.4;
+  }
+
+  .role-row small {
+    display: block;
+    color: var(--muted-ink);
+    font-size: 0.66rem;
+    line-height: 1.5;
+  }
+
+  .permission-link-button {
+    justify-self: start;
+    padding: 0.3rem 0.55rem;
+    border: 1px solid #e7e3dc;
+    border-radius: 6px;
+    background: #fff;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.68rem;
+    font-weight: 650;
+    cursor: pointer;
+  }
+
   @media (max-width: 1000px) {
     .content-grid {
       grid-template-columns: 1fr;
