@@ -2,6 +2,14 @@
 
 类语雀知识库项目，基于 Nuxt 4 + Vue 3 构建。
 
+## 已实现功能
+
+- 邮箱注册 / 登录 / 登出、TOTP 两步验证、修改密码；
+- 知识空间与成员角色（OWNER / ADMIN / EDITOR / VIEWER）；
+- Milkdown Markdown 编辑器、自动保存、历史版本、diff 与回滚；
+- 文档评论、全文搜索、回收站与还原；
+- 账号设置（昵称、头像、密码、TOTP）。
+
 ## 技术栈
 
 - **框架**: [Nuxt 4](https://nuxt.com)
@@ -11,6 +19,13 @@
 - **包管理**: pnpm
 
 ## 快速开始
+
+前端默认请求 `http://127.0.0.1:8080/api/v1`。后端地址不同时，在根目录 `.env` 设置：
+
+```bash
+NUXT_PUBLIC_API_BASE=http://127.0.0.1:8080/api/v1
+```
+
 
 ```bash
 # 安装依赖

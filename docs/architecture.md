@@ -2,7 +2,7 @@
 
 本文描述「类语雀知识库」的整体架构：系统目标、后端分层、关键流程、数据模型、多数据库策略、横切关注点和演进路线。
 
-> **当前阶段说明**：仓库处于**后端骨架阶段**。已实现：Rust workspace、配置加载、多数据库连接、迁移、统一错误模型、请求 ID / 日志 / 超时 / CORS 中间件、健康检查、7 张表的迁移与 SeaORM 实体。业务接口尚未实现；**产品范围与优先级以 [`prd.md`](prd.md) 为准，接口路径、字段与错误码以 [`api.md`](api.md) 为准**。本文描述目标设计、已落地骨架以及契约与代码的对应关系，源码仍是最终事实来源。
+> **当前阶段说明**：仓库处于 **P0/P1 已实现阶段**。已实现：Rust workspace、配置加载、多数据库连接、迁移、统一错误模型、请求 ID / 日志 / 超时 / CORS 中间件、健康检查、9 张表及 SeaORM 实体，以及认证、用户、空间、文档、版本、评论、媒体、搜索接口；前端提供登录注册、空间与成员、Milkdown 编辑、版本、评论、搜索与账号设置页面。P2（实时协作、公开分享、操作审计、树形目录界面）待排期。**产品范围与优先级以 [`prd.md`](prd.md) 为准，接口路径、字段与错误码以 [`api.md`](api.md) 为准**；源码是最终事实来源。
 
 ## 目录
 
@@ -46,35 +46,35 @@
 
 ## 能力矩阵
 
-优先级沿用 [`prd.md`](prd.md) §3：**P0**＝MVP 必须完成；**P1**＝MVP 后第一轮迭代；**P2**＝增强，视进度排期。「当前状态」只描述本仓库骨架，不改变产品优先级。
+优先级沿用 [`prd.md`](prd.md) §3：**P0**＝MVP 必须完成；**P1**＝MVP 后第一轮迭代；**P2**＝增强，视进度排期。「当前状态」描述本仓库实现进度。
 
 | 能力 | 说明 | 优先级 | 当前状态 |
 | --- | --- | --- | --- |
-| 邮箱注册 / 登录 / 登出 | 邮箱 + 密码，argon2 散列 | P0 | 表与实体已实现，接口规划中 |
-| TOTP 两步验证 | 登录挑战（一次性 `challenge_id`），可绑定 / 解绑 | P0 | 表已实现，接口规划中 |
-| 刷新令牌轮换 | 只存 SHA-256，轮换时旧令牌立即吊销 | P0 | 表已实现，接口规划中 |
-| 修改密码使其他登录态失效 | `token_version + 1` | P0 | 字段已实现，接口规划中 |
-| 个人资料 | 昵称、头像 | P0 | 字段已实现，接口规划中 |
-| 知识空间 | 创建 / 重命名 / 改描述 / 删除（文档一并删除） | P0 | 表已实现，接口规划中 |
-| 空间成员与角色 | `OWNER` / `ADMIN` / `EDITOR` / `VIEWER`，邀请 / 移除 / 变更 | P0 | 表已实现（含 CHECK 约束），接口规划中 |
-| 空间文档列表 | v1 平铺，不做目录 | P0 | 索引已实现，接口规划中 |
-| 文档 CRUD | Markdown 全量内容，同空间标题唯一，软删除 | P0 | 表已实现，接口规划中 |
-| Markdown 编辑器 | Milkdown，全量 Markdown 与常用块 | P0 | 前端依赖已接入，业务未实现 |
-| 内容读写与乐观锁 | `GET` / `PUT` / `PATCH`，`base_rev` 冲突返回 409 | P0 | 字段已实现，接口规划中 |
-| 自动保存 + 手动保存 | 每次保存生成版本 | P0 | 规划中 |
-| 历史版本 | 列表、查看、diff、回滚 | P0 | 表已实现，接口规划中 |
-| 权限控制 | 服务端按空间角色鉴权，不可见资源返回 404 | P0 | 规划中 |
+| 邮箱注册 / 登录 / 登出 | 邮箱 + 密码，argon2 散列 | P0 | ✅ 已实现 |
+| TOTP 两步验证 | 登录挑战（一次性 `challenge_id`），可绑定 / 解绑 | P0 | ✅ 已实现 |
+| 刷新令牌轮换 | 只存 SHA-256，轮换时旧令牌立即吊销 | P0 | ✅ 已实现 |
+| 修改密码使其他登录态失效 | `token_version + 1` | P0 | ✅ 已实现 |
+| 个人资料 | 昵称、头像 | P0 | ✅ 已实现 |
+| 知识空间 | 创建 / 重命名 / 改描述 / 删除（文档一并删除） | P0 | ✅ 已实现 |
+| 空间成员与角色 | `OWNER` / `ADMIN` / `EDITOR` / `VIEWER`，邀请 / 移除 / 变更 | P0 | ✅ 已实现 |
+| 空间文档列表 | v1 平铺，不做目录 | P0 | ✅ 已实现 |
+| 文档 CRUD | Markdown 全量内容，同空间标题唯一，软删除 | P0 | ✅ 已实现 |
+| Markdown 编辑器 | Milkdown，全量 Markdown 与常用块 | P0 | ✅ 已接入 |
+| 内容读写与乐观锁 | `GET` / `PUT` / `PATCH`，`base_rev` 冲突返回 409 | P0 | ✅ 已实现 |
+| 自动保存 + 手动保存 | 每次保存生成版本 | P0 | ✅ 已实现 |
+| 历史版本 | 列表、查看、diff、回滚 | P0 | ✅ 已实现 |
+| 权限控制 | 服务端按空间角色鉴权，不可见资源返回 404 | P0 | ✅ 已实现 |
 | 健康检查 | `/healthz`、`/readyz` | P0 | **已实现** |
-| 回收站 | 软删除 P0；列表与还原 P1 | P0 / P1 | `deleted_at` 已实现，列表 / 还原接口规划中 |
-| 评论 | 文档内评论、线程、回复、@提及、标记已解决 | P1 | 规划中 |
-| 媒体附件 | 图片 / 视频 / 文件上传（单文件 ≤ 20MB），编辑器媒体块 | P1 | 规划中 |
-| 全文搜索 | 标题 + 正文，高亮片段 | P1 | 规划中 |
-| 回收站界面 | 空间级回收站列表与还原操作 | P1 | 规划中 |
+| 回收站 | 软删除 P0；列表与还原 P1 | P0 / P1 | ✅ 已实现 |
+| 评论 | 文档内评论、线程、回复、@提及、标记已解决 | P1 | ✅ 已实现 |
+| 媒体附件 | 图片 / 视频 / 文件上传（单文件 ≤ 20MB），编辑器媒体块 | P1 | 后端 ✅；编辑器上传入口待补 |
+| 全文搜索 | 标题 + 正文，高亮片段 | P1 | ✅ 已实现 |
+| 回收站界面 | 空间级回收站列表与还原操作 | P1 | ✅ 已实现 |
 | 限流 | 登录 / 注册防爆破 | P1 | 规划中 |
-| 实时协作 | Yjs 协同编辑与在线状态感知 | P2 | 规划中 |
-| 公开分享 | 文档 / 空间只读公开链接 | P2 | 规划中 |
-| 操作审计 | 删除、回滚、成员变更留痕 | P2 | 规划中 |
-| 树形目录 | `documents.parent_id` 自关联与拖拽排序 | P2 | 字段预留，接口规划中 |
+| 实时协作 | Yjs 协同编辑与在线状态感知 | P2 | 待排期 |
+| 公开分享 | 文档 / 空间只读公开链接 | P2 | 待排期 |
+| 操作审计 | 删除、回滚、成员变更留痕 | P2 | 待排期 |
+| 树形目录 | `documents.parent_id` 自关联与拖拽排序 | P2 | 字段与接口预留，界面待排期 |
 
 ## 系统总览
 
@@ -95,8 +95,8 @@ flowchart LR
 
     subgraph Server["apps/server（Rust / Axum）"]
         Router["routes<br/>/api/v1 · /healthz · /readyz"]
-        Service["service（规划中）"]
-        Repo["repository（规划中）"]
+        Service["service"]
+        Repo["repository"]
         Entity["entities（SeaORM）"]
         Core["config · db · error · state · telemetry"]
     end
@@ -132,8 +132,8 @@ flowchart LR
 ```mermaid
 flowchart TD
     A["routes（API 层）<br/>路由 · 参数解析 · DTO · 响应组装"]
-    B["service（业务层，规划中）<br/>用例编排 · 事务 · 权限判定 · 领域规则"]
-    C["repository（数据访问层，规划中）<br/>查询构造 · 分页 · 条件更新"]
+    B["service（业务层）<br/>用例编排 · 事务 · 权限判定 · 领域规则"]
+    C["repository（数据访问层）<br/>查询构造 · 分页 · 条件更新"]
     D["entities（SeaORM 实体）<br/>表结构映射 · 关系定义"]
     E["infrastructure<br/>config · db · error · state · telemetry"]
     F["业务错误 AppError"]
@@ -150,8 +150,8 @@ flowchart TD
 | 层 | 目录 | 职责 | 禁止 |
 | --- | --- | --- | --- |
 | API 层 | `apps/server/src/routes/` | 解析请求、校验入参、调用 service、组装 DTO 响应、映射错误 | 写 SQL、写业务规则、直接返回实体 |
-| 业务层（规划中） | `apps/server/src/service/` | 用例编排、事务边界、权限判定、乐观锁重试 | 感知 HTTP 类型、直接拼 SQL |
-| 数据访问层（规划中） | `apps/server/src/repository/` | 查询条件、分页、条件更新（`WHERE revision = ?`） | 做权限判断、返回 HTTP 错误 |
+| 业务层 | `apps/server/src/service/` | 用例编排、事务边界、权限判定、乐观锁重试 | 感知 HTTP 类型、直接拼 SQL |
+| 数据访问层 | `apps/server/src/repository/` | 查询条件、分页、条件更新（`WHERE revision = ?`） | 做权限判断、返回 HTTP 错误 |
 | 实体层 | `apps/server/src/entities/` | 与迁移表一一对应，只描述结构 | 业务逻辑、外部 IO |
 | 基础设施 | `config` / `db` / `error` / `state` / `telemetry` | 配置、连接池、错误模型、共享状态、日志 | 依赖业务模块 |
 
@@ -172,10 +172,16 @@ apps/server/src/
 ├── routes/
 │   ├── mod.rs       # /api/v1 路由挂载 + 统一 404
 │   └── health.rs    # /healthz、/readyz
-└── entities/        # 7 张表的 SeaORM 实体
+├── routes/
+│   ├── auth.rs users.rs spaces.rs documents.rs
+│   ├── comments.rs media.rs search.rs
+│   └── health.rs
+├── service/         # 认证、空间、文档、版本、评论、媒体、搜索用例
+├── repository/      # 可复用查询（按模块逐步下沉）
+└── entities/        # 9 张表的 SeaORM 实体
 ```
 
-规划中新增的目录：`service/`、`repository/`、`routes/auth.rs`、`routes/spaces.rs`、`routes/documents.rs`。新增模块时在 `routes/mod.rs` 的 `api_router()` 中挂载。
+新增模块时在 `routes/mod.rs` 的 `api_router()` 中挂载，并保持 `routes → service → repository → entities` 的依赖方向。
 
 ### 为什么这样分
 
@@ -186,7 +192,7 @@ apps/server/src/
 
 ## 关键流程
 
-以下时序图描述的是**目标设计**（认证、文档、权限接口均为规划中），其中涉及的表结构已由迁移实现。图中标注「已实现」的组件是当前代码可运行的。
+以下时序图对应**已实现流程**：认证、文档与权限的 service / route 均已落地，表结构由迁移创建。
 
 ### 注册 / 登录（含 TOTP 登录挑战）
 
@@ -195,7 +201,7 @@ sequenceDiagram
     autonumber
     participant C as 客户端
     participant API as API 层
-    participant S as AuthService（规划）
+    participant S as AuthService
     participant DB as 数据库
 
     Note over C,DB: 注册
@@ -240,7 +246,7 @@ sequenceDiagram
 - 登录挑战在数据库中只有 `id`、`user_id`、`expires_at`、`consumed_at`，**一次性**且**短时有效**；验证失败不签发任何令牌。
 - 登录成功返回 `AuthTokens`（`access_token`、`refresh_token`、`token_type`、`expires_in`）与 `User`；访问令牌 2 小时有效，刷新令牌 30 天有效（见 [`api.md`](api.md) §1.2、§2）。
 - `users.is_disabled` 为 `true` 时拒绝登录，已签发的访问令牌也应在鉴权中间件中失效。
-- TOTP 密钥 `users.totp_secret` 由应用层加密后存储（明文绝不落库），加密密钥来自独立环境变量（规划中，见 [`development.md`](development.md)）。
+- TOTP 密钥 `users.totp_secret` 由应用层用 AES-256-GCM 加密后存储（明文绝不落库），加密口令来自 `APP_TOTP_KEY`（见 [`development.md`](development.md)）。
 - 密码只存 argon2 编码串，比较使用恒定时间校验。
 
 ### 刷新令牌轮换
@@ -250,7 +256,7 @@ sequenceDiagram
     autonumber
     participant C as 客户端
     participant API as API 层
-    participant S as AuthService（规划）
+    participant S as AuthService
     participant DB as 数据库
 
     C->>API: POST /api/v1/auth/refresh {refresh_token}
@@ -280,8 +286,8 @@ sequenceDiagram
 sequenceDiagram
     autonumber
     participant C as 客户端
-    participant API as API 层（规划）
-    participant S as DocumentService（规划）
+    participant API as API 层
+    participant S as DocumentService
     participant DB as 数据库
 
     C->>API: PATCH /api/v1/documents/{id}/content {base_rev: 7, ops: [...]}
@@ -318,8 +324,8 @@ sequenceDiagram
 sequenceDiagram
     autonumber
     participant C as 客户端
-    participant API as API 层（规划）
-    participant S as DocumentService（规划）
+    participant API as API 层
+    participant S as DocumentService
     participant DB as 数据库
 
     C->>API: GET /api/v1/documents/{id}/versions?page=1&page_size=20
@@ -381,7 +387,7 @@ flowchart TD
 | 管理成员（增删改角色） | ✅ | ✅（不能动 OWNER） | ❌ | ❌ |
 | 修改空间设置 / 删除空间 | ✅ | ❌ | ❌ | ❌ |
 
-> **契约待确认**：[`api.md`](api.md) §4 的接口表把 `PATCH /spaces/{id}` 标为 `OWNER/ADMIN`，而 PRD §2 与 `api.md` §4 的权限矩阵都写作「仅 OWNER」。落地前需前后端确认；本文暂按权限矩阵（仅 OWNER）。
+> 修改空间设置仅 OWNER 可执行，与 PRD §2、[`api.md`](api.md) §4 的权限矩阵及接口表一致。
 
 实现约定：
 
@@ -405,6 +411,10 @@ erDiagram
     spaces ||--o{ documents : "包含文档"
     documents ||--o{ documents : "父子目录（parent_id）"
     documents ||--o{ document_versions : "拥有版本"
+    users ||--o{ comments : "发表"
+    users ||--o{ media : "上传"
+    documents ||--o{ comments : "拥有评论"
+    documents ||--o{ media : "关联媒体"
 
     users {
         bigint id PK
@@ -474,6 +484,28 @@ erDiagram
         bigint saved_by FK
         timestamptz saved_at
     }
+    comments {
+        bigint id PK
+        bigint doc_id FK
+        bigint parent_id FK "nullable, 一级回复"
+        int anchor_start "nullable"
+        int anchor_end "nullable"
+        text body
+        bigint author_id FK
+        boolean resolved
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    media {
+        varchar key PK
+        bigint owner_id FK
+        bigint doc_id FK "nullable"
+        varchar purpose
+        varchar file_name
+        bigint size
+        varchar mime
+        timestamptz created_at
+    }
 ```
 
 ### 通用约定
@@ -484,7 +516,7 @@ erDiagram
 - **字符串长度**：邮箱 255、昵称 32、标题 255、角色 16、`token_hash` 64。业务层还需做二次校验，不依赖数据库长度约束。
 - **软删除**：仅 `documents.deleted_at`；非空即进入回收站，保留 30 天。其余表物理删除（外键 `ON DELETE CASCADE` 或 `RESTRICT` 视业务而定）。
 
-> **尚未建表的契约模块**：评论（P1）、媒体附件（P1）、全文搜索（P1）的接口已在 [`api.md`](api.md) §7–§9 定稿，但对应表 / 索引尚未迁移；实现时新增迁移、SeaORM 实体，并回写本节。文档正文当前按 `documents.content` 全量 Markdown 存储，[`api.md`](api.md) §12 仍把「全量 vs 分块」列为待定项，若改为分块存储需同步调整迁移与 `PATCH ops` 的偏移语义。
+> **P2 预留**：公开分享、操作审计没有新增表，接口与字段仍按 [`api.md`](api.md) §12 预留；树形目录使用 `documents.parent_id`。文档正文当前按 `documents.content` 全量 Markdown 存储，[`api.md`](api.md) §12 仍把「全量 vs 分块」列为待定项，若改为分块存储需同步调整迁移与 `PATCH ops` 的偏移语义。
 
 ### 表说明
 
@@ -589,6 +621,36 @@ erDiagram
 
 索引：`uniq_document_versions_doc_version (doc_id, version)` 唯一，保证版本号不重复。
 
+#### 8. `comments` — 文档评论
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `id` | bigint | PK | 雪花 ID |
+| `doc_id` | bigint | NOT NULL, FK → documents.id, ON DELETE CASCADE | 所属文档 |
+| `parent_id` | bigint | NULL, FK → comments.id, ON DELETE CASCADE | 父评论；v1 只支持一级回复 |
+| `anchor_start` / `anchor_end` | int | NULL | 文本锚点的字符区间 |
+| `body` | text | NOT NULL | 评论内容 |
+| `author_id` | bigint | NOT NULL, FK → users.id | 作者 |
+| `resolved` | boolean | NOT NULL, DEFAULT false | 是否已解决 |
+| `created_at` / `updated_at` | timestamptz | NOT NULL | 时间戳 |
+
+索引：`idx_comments_doc_parent (doc_id, parent_id)`。
+
+#### 9. `media` — 媒体附件
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `key` | varchar(128) | PK | 随机存储键，同时作为访问路径 |
+| `owner_id` | bigint | NOT NULL, FK → users.id | 上传者 |
+| `doc_id` | bigint | NULL, FK → documents.id, ON DELETE SET NULL | 关联文档；头像为 NULL |
+| `purpose` | varchar(16) | NOT NULL | `avatar` / `doc-image` / `doc-file` |
+| `file_name` | varchar(255) | NOT NULL | 原始文件名 |
+| `size` | bigint | NOT NULL | 字节数，≤ 20MB |
+| `mime` | varchar(128) | NOT NULL | 服务端识别的 MIME |
+| `created_at` | timestamptz | NOT NULL | 上传时间 |
+
+索引：`idx_media_owner_id`、`idx_media_doc_id`。文件本体保存在 `APP_MEDIA_DIR`，数据库只存元数据。
+
 ## 多数据库策略
 
 ### 为什么同时支持三种
@@ -610,7 +672,7 @@ erDiagram
 | 布尔类型 | 使用逻辑布尔，不手写 `TINYINT(1)` 判断 |
 | 部分唯一索引 | PostgreSQL / SQLite 用部分索引；MySQL 用 STORED 生成列 + 唯一索引。迁移按 `manager.get_database_backend()` 分支生成 SQL（见下） |
 | `CHECK` 约束 | MySQL 8.0.16+ 与 SQLite 均支持；旧版本 MySQL 会忽略，因此业务层仍需校验角色取值 |
-| 大小写敏感 | 邮箱查询在业务层统一 `lower(email)` 后比较，避免数据库排序规则差异（规划中） |
+| 大小写敏感 | 邮箱在写入与查询前统一小写，避免数据库排序规则差异 |
 | 事务与隔离级别 | 只用默认隔离级别 + 条件更新，不依赖数据库特有的 `LOCK IN SHARE MODE` 语法 |
 
 ### 方言差异的落地方式：以「活跃文档标题唯一」为例
@@ -687,9 +749,7 @@ MySQL 的唯一索引允许多个 `NULL`，因此回收站中的重名文档不�
 | 429 | `RATE_LIMITED` | 触发限流 |
 | 500 | `INTERNAL` | 服务器内部错误，`message` 固定为「服务器内部错误」，细节只写日志 |
 
-> **实现现状与待办**：`apps/server/src/error.rs` 目前的 `AppError` 仍输出小写 code（`not_found` 等），字段校验错误放在 `error.fields`，且尚未覆盖 `TWO_FACTOR_REQUIRED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`。实现业务接口前需按契约统一为大写 code + `error.details`，并同步测试、前端类型与 [`api.md`](api.md)。
-
-约定：新增错误码必须同步更新 [`api.md`](api.md)；客户端不要依赖 `message` 文案。
+约定：`AppError` 已按契约输出大写 `code` 与可选 `details`；新增错误码必须同步更新 [`api.md`](api.md) 与后端测试，客户端不要依赖 `message` 文案。
 
 ### 请求 ID、日志与 tracing
 
@@ -722,7 +782,7 @@ MySQL 的唯一索引允许多个 `NULL`，因此回收站中的重名文档不�
 
 `APP_REQUEST_TIMEOUT_SECS`（默认 30 秒）由 `TimeoutLayer::with_status_code` 强制，超时统一返回 `408 Request Timeout`。长耗时任务（导出、批量迁移）应拆到后台任务，不要占用请求超时预算。
 
-### 鉴权（规划中）
+### 鉴权
 
 - 双 Token（[`api.md`](api.md) §1.2）：访问令牌 JWT（HS256 或 EdDSA，密钥来自环境变量），有效期 **2 小时**，载荷含 `sub`（用户 ID）、`tv`（token_version）、`exp`；刷新令牌随机 256 位，SHA-256 后入库，有效期 **30 天**，每次刷新轮换。
 - 鉴权中间件在 `routes` 之前提取 `Authorization: Bearer <token>`，校验签名、过期时间、`users.is_disabled`、`users.token_version`。
@@ -811,26 +871,27 @@ flowchart LR
 
 产品优先级以 [`prd.md`](prd.md) §3 为准；以下勾选项描述工程落地状态。
 
-### P0：核心闭环（当前阶段）
+### P0：核心闭环（已完成）
 
 - [x] Rust virtual workspace、pnpm workspace monorepo 骨架
 - [x] 配置加载、多数据库连接池、迁移执行、统一错误模型、日志、请求 ID、超时、CORS、健康检查
-- [x] 7 张表迁移 + SeaORM 实体
+- [x] 9 张表迁移 + SeaORM 实体
 - [x] 三种数据库方言兼容（MySQL 部分唯一索引用生成列替代）
-- [ ] 认证：注册、登录、TOTP 登录挑战、刷新令牌轮换、登出、改密码、个人资料
-- [ ] 空间：CRUD、成员管理、角色判定、平铺文档列表
-- [ ] 文档：CRUD、软删除、内容 `GET` / `PUT` / `PATCH`（`base_rev` 乐观锁）
-- [ ] 历史版本：保存快照、列表、详情、diff、回滚
-- [ ] 权限：服务端按空间角色鉴权，不可见资源返回 404
-- [ ] 前端：Milkdown 编辑器、自动保存 / 手动保存、版本列表 / 对比 / 回滚
-- [ ] 接口契约评审与冻结、前后端联调
+- [x] 认证：注册、登录、TOTP 登录挑战、刷新令牌轮换、登出、改密码、个人资料
+- [x] 空间：CRUD、成员管理、角色判定、平铺文档列表
+- [x] 文档：CRUD、软删除、内容 `GET` / `PUT` / `PATCH`（`base_rev` 乐观锁）
+- [x] 历史版本：保存快照、列表、详情、diff、回滚
+- [x] 权限：服务端按空间角色鉴权，不可见资源返回 404
+- [x] 前端：Milkdown 编辑器、自动保存 / 手动保存、版本列表 / 对比 / 回滚
+- [x] 接口契约 v0.1、前后端联调与集成测试
 
 ### P1：体验完整（PRD §3.2）
 
-- [ ] 评论系统（文档内评论、线程、回复、@提及、标记已解决、文本锚点）
-- [ ] 媒体附件（图片 / 视频 / 文件，单文件 ≤ 20MB，编辑器媒体块）
-- [ ] 全文搜索（标题 + 正文，高亮片段）
-- [ ] 回收站界面（空间级列表与还原）
+- [x] 评论系统（文档内评论、线程、回复、标记已解决、文本锚点；@提及 UI 待补）
+- [x] 媒体附件后端（图片 / 视频 / 文件，单文件 ≤ 20MB）
+- [ ] 媒体附件编辑器上传入口
+- [x] 全文搜索（标题 + 正文，高亮片段）
+- [x] 回收站界面（空间级列表与还原）
 - [ ] 自动保存离线兜底与恢复续传
 - [ ] 限流
 - [ ] 版本保留策略、回收站 30 天清理任务

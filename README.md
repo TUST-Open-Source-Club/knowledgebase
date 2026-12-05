@@ -5,7 +5,7 @@
 [![CI](https://github.com/TUST-Open-Source-Club/knowledgebase/actions/workflows/ci.yml/badge.svg)](https://github.com/TUST-Open-Source-Club/knowledgebase/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
-> **当前阶段**：后端骨架已完成（配置、数据库、迁移、错误模型、中间件、健康检查、7 张表的实体），业务接口正在按 [`docs/api.md`](docs/api.md) 的契约逐步实现。产品范围与优先级以 [`docs/prd.md`](docs/prd.md) 为准，本文档会随代码同步更新。
+> **当前阶段**：P0/P1 已实现（认证、用户、空间、文档与版本、评论、媒体、搜索、回收站），前端提供登录注册、空间与成员管理、Milkdown 文档编辑、版本历史、评论、搜索和账号安全设置；P2（实时协作、公开分享、操作审计、树形目录界面）待排期。产品范围与优先级以 [`docs/prd.md`](docs/prd.md) 为准，接口契约以 [`docs/api.md`](docs/api.md) 为准。
 
 ## 项目目标
 
@@ -18,16 +18,17 @@
 
 | 能力 | 优先级 | 状态 |
 | --- | --- | --- |
-| 邮箱注册 / 登录 / 登出、TOTP 两步验证、刷新令牌轮换 | P0 | 数据表已实现，接口规划中 |
-| 个人资料（昵称、头像） | P0 | 字段已实现，接口规划中 |
-| 知识空间与成员角色（OWNER / ADMIN / EDITOR / VIEWER） | P0 | 数据表已实现，接口规划中 |
-| 文档 CRUD、Markdown 编辑、乐观锁保存 | P0 | 数据表已实现，接口规划中 |
-| 自动保存 + 手动保存、每次保存生成版本 | P0 | 接口规划中 |
-| 历史版本快照、查看、diff、回滚 | P0 | 数据表已实现，接口规划中 |
-| 权限控制（服务端角色鉴权、不可见资源 404） | P0 | 规划中 |
-| 软删除 / 回收站 | P0 / P1 | `deleted_at` 已实现；回收站列表与还原规划中 |
-| 评论、媒体附件、全文搜索 | P1 | 规划中 |
-| 实时协作、公开分享、操作审计、树形目录 | P2 | 规划中 |
+| 邮箱注册 / 登录 / 登出、TOTP 两步验证、刷新令牌轮换 | P0 | ✅ 已实现 |
+| 个人资料（昵称、头像）与账号设置页 | P0 | ✅ 已实现 |
+| 知识空间与成员角色（OWNER / ADMIN / EDITOR / VIEWER） | P0 | ✅ 已实现 |
+| 文档 CRUD、Milkdown 编辑、乐观锁保存 | P0 | ✅ 已实现 |
+| 自动保存 + 手动保存、每次保存生成版本 | P0 | ✅ 已实现 |
+| 历史版本快照、查看、diff、回滚 | P0 | ✅ 已实现 |
+| 权限控制（服务端角色鉴权、不可见资源 404） | P0 | ✅ 已实现 |
+| 软删除 / 回收站与还原 | P0 / P1 | ✅ 已实现 |
+| 评论、全文搜索 | P1 | ✅ 前后端已实现 |
+| 媒体附件（≤ 20MB，图片 / 视频 / 文件白名单） | P1 | ✅ 后端已实现；编辑器上传入口待补 |
+| 实时协作、公开分享、操作审计、树形目录 | P2 | 待排期 |
 | 健康检查 `/healthz`、`/readyz` | P0 | ✅ 已实现 |
 
 完整能力矩阵与演进路线见 [`docs/architecture.md`](docs/architecture.md)。
@@ -37,8 +38,8 @@
 ```mermaid
 flowchart LR
     Browser["浏览器<br/>Nuxt 4 + Vue 3 + Milkdown"] -->|"HTTP /api/v1"| API["Axum API<br/>apps/server"]
-    API --> Service["service 层（规划）"]
-    Service --> Repo["repository 层（规划）"]
+    API --> Service["service 层"]
+    Service --> Repo["repository 层"]
     Repo --> ORM["SeaORM entities"]
     ORM --> PG[("PostgreSQL")]
     ORM --> MySQL[("MySQL")]
@@ -48,7 +49,7 @@ flowchart LR
 
 - 前端 `apps/web`：Nuxt 4 渲染层 + Clean Architecture 四层业务内核，Markdown 编辑器使用 Milkdown。
 - 后端 `apps/server`：Axum HTTP 层 + SeaORM 数据访问，统一错误模型与中间件。
-- 迁移 `crates/migration`：SeaORM 迁移，7 张表，独立二进制执行。
+- 迁移 `crates/migration`：SeaORM 迁移，9 张表，独立二进制执行。
 - 同一份后端代码通过 `DATABASE_URL` 支持 PostgreSQL / MySQL / SQLite。
 
 ## 技术栈
@@ -88,7 +89,7 @@ tustosc-knowledgebase/
 │   │       ├── state.rs        # AppState
 │   │       ├── telemetry.rs    # tracing 初始化
 │   │       ├── routes/         # HTTP 入口（health 已实现）
-│   │       └── entities/       # SeaORM 实体（7 张表）
+│   │       └── entities/       # SeaORM 实体（9 张表）
 │   └── web/                    # Nuxt 4 前端（knowledgebase-web）
 │       ├── app/                # 页面、组件、布局、composable
 │       ├── domain/ · application/ · interface-adapters/ · infrastructure/
@@ -205,6 +206,7 @@ pnpm --filter knowledgebase-web dev
 | `APP_TOTP_KEY` | 开发占位值 | TOTP 密钥加密口令（生产必须替换） |
 | `APP_MEDIA_DIR` | `data/media` | 媒体文件存储目录 |
 | `APP_MAX_UPLOAD_BYTES` | `20971520` | 单文件上传上限（字节） |
+| `NUXT_PUBLIC_API_BASE` | `http://127.0.0.1:8080/api/v1` | 前端调用的后端 API 地址（Nuxt runtimeConfig） |
 
 ## 文档索引
 
@@ -221,9 +223,9 @@ pnpm --filter knowledgebase-web dev
 
 ## 路线图
 
-- **P0（进行中）**：认证闭环、空间与成员、文档 CRUD + 乐观锁、历史版本与回滚、Milkdown 编辑器与自动保存。
-- **P1**：评论、媒体附件、全文搜索、回收站界面、离线兜底与限流。
-- **P2**：实时协作、公开分享、操作审计、树形目录。
+- **P0（已完成）**：认证闭环、空间与成员、文档 CRUD + 乐观锁、历史版本与回滚、Milkdown 编辑器与自动保存。
+- **P1（已完成主体）**：评论、媒体附件接口、全文搜索、回收站界面；离线兜底、限流与媒体编辑器入口待补。
+- **P2（待排期）**：实时协作、公开分享、操作审计、树形目录界面。
 
 详见 [`docs/architecture.md#演进路线图`](docs/architecture.md#演进路线图)。
 

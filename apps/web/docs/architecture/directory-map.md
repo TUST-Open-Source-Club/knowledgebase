@@ -5,14 +5,16 @@ app/
 ├── app.vue                         # Nuxt 应用根
 ├── assets/styles/                  # 构建处理的全局样式
 ├── components/                    # Vue 展示组件
+│   ├── MarkdownEditor.client.vue  # Milkdown 编辑器
+│   ├── CardNav/                   # 顶部导航
 │   └── home/                      # 首页展示组件
 ├── composables/                   # Nuxt/Vue 生命周期适配
 ├── layouts/                       # 页面公共壳层
-├── middleware/                    # 路由中间件
-├── pages/                         # 路由入口
+├── middleware/                    # 路由中间件（auth.global.ts）
+├── pages/                         # 路由入口（登录、空间、文档、搜索、设置）
 ├── plugins/                       # Nuxt 客户端插件
-├── stores/                        # Pinia 表现层适配
-├── types/                         # 表现层类型
+├── stores/                        # Pinia 表现层适配（auth）
+├── types/                         # 与 docs/api.md 对齐的接口类型
 └── utils/                         # 表现层无副作用工具
 
 domain/
@@ -36,7 +38,7 @@ interface-adapters/
 
 infrastructure/
 ├── config/                        # 运行时配置适配
-├── http/                          # HTTP 驱动
+├── http/                          # HTTP 驱动（client.ts / api.ts）
 ├── markdown/                      # Milkdown 驱动
 ├── persistence/                   # 持久化和内存实现
 ├── logging/                       # 日志驱动

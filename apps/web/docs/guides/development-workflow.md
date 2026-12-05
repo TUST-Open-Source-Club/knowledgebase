@@ -11,9 +11,10 @@ pnpm dev
 
 ## 页面入口
 
-- `/` 和 `/workspace` 当前都是最小占位页，只保留公共顶部导航。
-- 顶部导航使用 `app/components/CardNav/CardNav.vue`：收起状态展示品牌标识和工作台入口，展开状态展示三组导航卡片；卡片文案和链接在 `app/layouts/default.vue` 中声明。
-- 真实知识空间、收藏和最近访问功能后续再接入 Clean Architecture 用例，不在当前页面实现。
+- `/` 是产品首页；`/workspace` 会重定向到 `/spaces`。
+- 已实现页面：`/login`、`/register`、`/spaces`、`/spaces/[id]`、`/documents/[id]`、`/search`、`/settings`。
+- 顶部导航使用 `app/components/CardNav/CardNav.vue`；页面共享 `app/layouts/default.vue` 的品牌壳层。
+- 认证态由 `app/stores/auth.ts` 管理，路由守卫在 `app/middleware/auth.global.ts`；HTTP 调用集中在 `infrastructure/http`。
 - 首页和工作台共享公共品牌壳层，页面署名固定为“天津科技大学开放原子开源协会”。
 
 ## 日常修改流程
