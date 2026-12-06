@@ -101,7 +101,7 @@ export const documentApi = {
   content: (id: string) => apiFetch<DocumentContent>(`/documents/${id}/content`),
   putContent: (id: string, content: string, createVersion = true) =>
     apiFetch<DocumentContent>(`/documents/${id}/content`, {
-      method: 'PUT',
+      method: 'POST',
       body: { content, create_version: createVersion },
     }),
   patchContent: (

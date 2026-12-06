@@ -193,7 +193,8 @@
 |方法|路径|权限|请求/参数|响应|
 |---|---|---|---|---|
 |GET|`/api/v1/documents/{id}/content`|空间成员|path `id`|`DocumentContent`（全量 Markdown）|
-|PUT|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ content, create_version? }`|`DocumentContent`（全量覆盖保存）|
+|POST|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ content, create_version? }`|`DocumentContent`（全量覆盖保存；兼容 WAF 对 PUT 的拦截）|
+|PUT|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ content, create_version? }`|`DocumentContent`（同 POST，保留兼容）|
 |PATCH|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ base_rev, ops, create_version? }`|`{ revision }`（局部更新，乐观锁）|
 
 **DocumentContent**

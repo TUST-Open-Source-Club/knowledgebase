@@ -29,7 +29,10 @@ pub fn router() -> Router<AppState> {
         .route("/{id}/restore", post(restore_document))
         .route(
             "/{id}/content",
-            get(get_content).put(put_content).patch(patch_content),
+            get(get_content)
+                .post(put_content)
+                .put(put_content)
+                .patch(patch_content),
         )
         .route("/{id}/versions", get(list_versions))
         .route("/{id}/versions/{vid}", get(get_version))
