@@ -48,7 +48,7 @@
           minlength="2"
           maxlength="32"
           autocomplete="nickname"
-          placeholder="例如：项目成员"
+          placeholder="输入你的昵称"
           required
         />
       </label>
