@@ -323,7 +323,10 @@
             <strong>{{ auth.user?.name || '未登录' }}</strong>
             <small>{{ auth.user?.email || '登录后同步空间' }}</small>
           </span>
-          <button class="logout" type="button" title="退出登录" @click="logout">↗</button>
+          <button class="logout" type="button" title="退出登录" @click="logout">
+            <span class="logout-icon">⇥</span>
+            退出
+          </button>
         </div>
         <p class="org">
           <a :href="site.creator_url" target="_blank" rel="noreferrer">{{ site.creator_name }}</a>
