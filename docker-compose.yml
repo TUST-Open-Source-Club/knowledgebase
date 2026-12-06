@@ -95,6 +95,7 @@ services:
       WATCHTOWER_POLL_INTERVAL: ${WATCHTOWER_POLL_INTERVAL:-300}
       WATCHTOWER_ROLLING_RESTART: "true"
       WATCHTOWER_TIMEOUT: "60s"
+      DOCKER_API_VERSION: "1.40"
     restart: unless-stopped
 
   edge:
