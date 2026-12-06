@@ -185,10 +185,10 @@ docker compose up -d --build
 
 访问：
 
-- 前端：<http://localhost:3000>
-- 后端健康检查：<http://localhost:8080/healthz>
+- 应用（edge 单端口）：<http://localhost:18081>
+- 后端只在 Compose 内网暴露，不直接映射到宿主机
 
-数据与媒体文件分别在 `postgres-data`、`media-data` 卷中。只拉取已发布镜像、不本地构建：
+edge 会同时代理前端和 `/api`；雷池只需反代 `18081` 端口，不需要分别代理前后端。数据与媒体文件分别在 `postgres-data`、`media-data` 卷中。只拉取已发布镜像、不本地构建：
 
 ```bash
 docker compose pull

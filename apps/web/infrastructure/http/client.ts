@@ -160,7 +160,11 @@ export function apiUrl(path: string): string {
 /// API 服务的源（用于把 `/api/v1/media/...` 转成可直接放进 Markdown 的绝对地址）。
 export function apiOrigin(): string {
   try {
-    return new URL(API_BASE).origin;
+    const base = new URL(
+      API_BASE,
+      typeof window === 'undefined' ? undefined : window.location.origin
+    );
+    return base.origin;
   } catch {
     return '';
   }
@@ -169,5 +173,11 @@ export function apiOrigin(): string {
 /// Yjs WebSocket 基地址（把 http(s) 换成 ws(s)）。
 export function apiWsBase(): string {
   const base = apiUrl('/ws');
+  if (base.startsWith('/')) {
+    const protocol =
+      typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const host = typeof window !== 'undefined' ? window.location.host : '';
+    return `${protocol}//${host}${base}`;
+  }
   return base.replace(/^http/, 'ws');
 }
