@@ -17,6 +17,7 @@ mod m20261206_000014_add_user_site_admin;
 mod m20261206_000015_add_site_registration_flag;
 mod m20261206_000016_add_space_public;
 mod m20261206_000017_create_space_groups;
+mod m20261206_000018_global_user_groups;
 
 pub struct Migrator;
 
@@ -41,6 +42,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_000015_add_site_registration_flag::Migration),
             Box::new(m20261206_000016_add_space_public::Migration),
             Box::new(m20261206_000017_create_space_groups::Migration),
+            Box::new(m20261206_000018_global_user_groups::Migration),
         ]
     }
 }

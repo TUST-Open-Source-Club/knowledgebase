@@ -56,6 +56,7 @@
     if (route.path.startsWith('/settings')) return '账号设置';
     if (route.path === '/admin/site') return '站点身份';
     if (route.path === '/admin/users') return '账号管理';
+    if (route.path === '/admin/groups') return '用户组';
     if (route.path.startsWith('/admin')) return '系统管理';
     return '工作台';
   });

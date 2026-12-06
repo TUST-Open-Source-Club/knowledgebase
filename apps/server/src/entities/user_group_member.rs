@@ -1,9 +1,9 @@
-//! `space_group_members`：权限组成员。
+//! `user_group_members`：全局用户组成员。
 
 use sea_orm::entity::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
-#[sea_orm(table_name = "space_group_members")]
+#[sea_orm(table_name = "user_group_members")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub group_id: i64,
@@ -15,9 +15,9 @@ pub struct Model {
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(
-        belongs_to = "super::space_group::Entity",
+        belongs_to = "super::user_group::Entity",
         from = "Column::GroupId",
-        to = "super::space_group::Column::Id"
+        to = "super::user_group::Column::Id"
     )]
     Group,
     #[sea_orm(
@@ -28,7 +28,7 @@ pub enum Relation {
     User,
 }
 
-impl Related<super::space_group::Entity> for Entity {
+impl Related<super::user_group::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Group.def()
     }

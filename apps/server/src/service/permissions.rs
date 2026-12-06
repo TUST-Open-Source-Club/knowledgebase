@@ -8,7 +8,7 @@
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
 use crate::dto::SpaceRole;
-use crate::entities::{document, space, space_group, space_group_member, space_member};
+use crate::entities::{document, space, space_group_grant, space_member, user, user_group_member};
 use crate::error::{AppError, AppResult};
 
 /// 读取用户在指定空间的角色；不是成员时返回 `None`。
@@ -22,25 +22,22 @@ pub async fn role_of(
         .filter(space_member::Column::UserId.eq(user_id))
         .one(db)
         .await?;
-    if member.is_none() {
-        return Ok(None);
-    }
     let direct = member.and_then(|member| SpaceRole::parse(&member.role));
-    let memberships = space_group_member::Entity::find()
-        .filter(space_group_member::Column::UserId.eq(user_id))
+    let memberships = user_group_member::Entity::find()
+        .filter(user_group_member::Column::UserId.eq(user_id))
         .all(db)
         .await?;
     let group_ids: Vec<i64> = memberships.into_iter().map(|item| item.group_id).collect();
     let group_role = if group_ids.is_empty() {
         None
     } else {
-        space_group::Entity::find()
-            .filter(space_group::Column::SpaceId.eq(space_id))
-            .filter(space_group::Column::Id.is_in(group_ids))
+        space_group_grant::Entity::find()
+            .filter(space_group_grant::Column::SpaceId.eq(space_id))
+            .filter(space_group_grant::Column::GroupId.is_in(group_ids))
             .all(db)
             .await?
             .iter()
-            .filter_map(|group| crate::service::groups::permission_to_role(&group.permission))
+            .filter_map(|grant| crate::service::groups::permission_to_role(&grant.permission))
             .max()
     };
     Ok(direct.max(group_role))
@@ -52,12 +49,32 @@ pub async fn require_member(
     space_id: i64,
     user_id: i64,
 ) -> AppResult<space_member::Model> {
-    space_member::Entity::find()
+    if let Some(member) = space_member::Entity::find()
         .filter(space_member::Column::SpaceId.eq(space_id))
         .filter(space_member::Column::UserId.eq(user_id))
         .one(db)
         .await?
-        .ok_or_else(|| AppError::NotFound("空间不存在".to_owned()))
+    {
+        return Ok(member);
+    }
+    // 全局用户组授权也可以让非直接成员访问空间；构造一个只读视图模型。
+    let role = role_of(db, space_id, user_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("空间不存在".to_owned()))?;
+    Ok(space_member::Model {
+        space_id,
+        user_id,
+        role: role.as_str().to_owned(),
+        joined_at: chrono::Utc::now().fixed_offset(),
+    })
+}
+
+/// 确保用户存在。
+pub async fn require_user(db: &DatabaseConnection, user_id: i64) -> AppResult<user::Model> {
+    user::Entity::find_by_id(user_id)
+        .one(db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("用户不存在".to_owned()))
 }
 
 /// 要求请求者至少具备 `minimum` 角色。
@@ -67,7 +84,6 @@ pub async fn require_role(
     user_id: i64,
     minimum: SpaceRole,
 ) -> AppResult<space_member::Model> {
-    let member = require_member(db, space_id, user_id).await?;
     let role = role_of(db, space_id, user_id)
         .await?
         .ok_or_else(|| AppError::NotFound("空间不存在".to_owned()))?;
@@ -76,6 +92,7 @@ pub async fn require_role(
             "当前角色没有执行该操作的权限".to_owned(),
         ));
     }
+    let member = require_member(db, space_id, user_id).await?;
     Ok(member)
 }
 

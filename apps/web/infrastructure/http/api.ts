@@ -6,7 +6,9 @@ import type {
   AuditLog,
   Comment,
   GroupPermission,
-  SpaceGroup,
+  SpaceGroupGrant,
+  UserGroup,
+  UserGroupDetail,
   CreatedUser,
   DiffResult,
   DocumentContent,
@@ -81,25 +83,11 @@ export const spaceApi = {
     apiFetch<SpaceMember>(`/spaces/${id}/members/${userId}`, { method: 'PATCH', body: { role } }),
   removeMember: (id: string, userId: string) =>
     apiFetch<undefined>(`/spaces/${id}/members/${userId}`, { method: 'DELETE' }),
-  groups: (id: string) => apiFetch<SpaceGroup[]>(`/spaces/${id}/groups`),
-  createGroup: (id: string, input: { name: string; permission: GroupPermission }) =>
-    apiFetch<SpaceGroup>(`/spaces/${id}/groups`, { method: 'POST', body: input }),
-  updateGroup: (
-    id: string,
-    groupId: string,
-    input: { name?: string; permission?: GroupPermission }
-  ) => apiFetch<SpaceGroup>(`/spaces/${id}/groups/${groupId}`, { method: 'PATCH', body: input }),
-  deleteGroup: (id: string, groupId: string) =>
-    apiFetch<undefined>(`/spaces/${id}/groups/${groupId}`, { method: 'DELETE' }),
-  addGroupMember: (id: string, groupId: string, userId: string) =>
-    apiFetch<SpaceGroup>(`/spaces/${id}/groups/${groupId}/members`, {
-      method: 'POST',
-      body: { user_id: userId },
-    }),
-  removeGroupMember: (id: string, groupId: string, userId: string) =>
-    apiFetch<SpaceGroup>(`/spaces/${id}/groups/${groupId}/members/${userId}`, {
-      method: 'DELETE',
-    }),
+  groupGrants: (id: string) => apiFetch<SpaceGroupGrant[]>(`/spaces/${id}/group-grants`),
+  grantGroup: (id: string, input: { group_id: string; permission: GroupPermission }) =>
+    apiFetch<SpaceGroupGrant>(`/spaces/${id}/group-grants`, { method: 'POST', body: input }),
+  revokeGroupGrant: (id: string, groupId: string) =>
+    apiFetch<undefined>(`/spaces/${id}/group-grants/${groupId}`, { method: 'DELETE' }),
   documents: (id: string, page = 1, pageSize = 50, keyword = '') =>
     apiFetch<PageResult<DocumentMeta>>(
       `/spaces/${id}/documents?page=${page}&page_size=${pageSize}${
@@ -189,6 +177,23 @@ export const shareApi = {
   space: (token: string) => apiFetch<PublicSpace>(`/public/spaces/${token}`, { auth: false }),
   spaceDocument: (token: string, docId: string) =>
     apiFetch<PublicDocument>(`/public/spaces/${token}/documents/${docId}`, { auth: false }),
+};
+
+export const groupApi = {
+  list: () => apiFetch<UserGroup[]>('/admin/groups'),
+  detail: (id: string) => apiFetch<UserGroupDetail>(`/admin/groups/${id}`),
+  create: (input: { name: string; description?: string }) =>
+    apiFetch<UserGroup>('/admin/groups', { method: 'POST', body: input }),
+  update: (id: string, input: { name?: string; description?: string }) =>
+    apiFetch<UserGroup>(`/admin/groups/${id}`, { method: 'PATCH', body: input }),
+  remove: (id: string) => apiFetch<undefined>(`/admin/groups/${id}`, { method: 'DELETE' }),
+  addMember: (id: string, userId: string) =>
+    apiFetch<UserGroupDetail>(`/admin/groups/${id}/members`, {
+      method: 'POST',
+      body: { user_id: userId },
+    }),
+  removeMember: (id: string, userId: string) =>
+    apiFetch<UserGroupDetail>(`/admin/groups/${id}/members/${userId}`, { method: 'DELETE' }),
 };
 
 export const adminApi = {

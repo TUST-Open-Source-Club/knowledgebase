@@ -10,7 +10,7 @@ use crate::dto::{
     AddMemberInput, PageQuery, PageResult, SpaceDto, SpaceMemberDto, SpacePatchInput, SpaceRole,
     UpdateMemberInput,
 };
-use crate::entities::{document, space, space_member, user};
+use crate::entities::{document, space, space_group_grant, space_member, user, user_group_member};
 use crate::error::{AppError, AppResult};
 use crate::ids;
 use crate::service::{audit, permissions};
@@ -23,33 +23,53 @@ pub async fn list_spaces(
     user_id: i64,
     query: &PageQuery,
 ) -> AppResult<PageResult<SpaceDto>> {
-    let paginator = space_member::Entity::find()
+    let memberships = space_member::Entity::find()
         .filter(space_member::Column::UserId.eq(user_id))
-        .find_also_related(space::Entity)
-        .order_by_asc(space_member::Column::JoinedAt)
-        .paginate(state.db(), u64::from(query.page_size()));
-
-    let total = paginator.num_items().await? as i64;
-    let rows = paginator
-        .fetch_page(u64::from(query.page().saturating_sub(1)))
+        .all(state.db())
         .await?;
+    let mut ids: Vec<i64> = memberships.iter().map(|member| member.space_id).collect();
 
-    let mut items = Vec::with_capacity(rows.len());
-    for (member, space) in rows {
-        let Some(space) = space else {
-            continue;
-        };
-        let doc_count = active_doc_count(state, space.id).await?;
+    let groups = user_group_member::Entity::find()
+        .filter(user_group_member::Column::UserId.eq(user_id))
+        .all(state.db())
+        .await?;
+    let group_ids: Vec<i64> = groups.into_iter().map(|group| group.group_id).collect();
+    if !group_ids.is_empty() {
+        let grants = space_group_grant::Entity::find()
+            .filter(space_group_grant::Column::GroupId.is_in(group_ids))
+            .all(state.db())
+            .await?;
+        ids.extend(grants.into_iter().map(|grant| grant.space_id));
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(PageResult::new(0, query, Vec::new()));
+    }
+
+    let spaces = space::Entity::find()
+        .filter(space::Column::Id.is_in(ids))
+        .order_by_desc(space::Column::UpdatedAt)
+        .all(state.db())
+        .await?;
+    let total = spaces.len() as i64;
+    let offset = (query.page().saturating_sub(1) * query.page_size()) as usize;
+    let mut items = Vec::new();
+    for space in spaces
+        .into_iter()
+        .skip(offset)
+        .take(query.page_size() as usize)
+    {
         let role = permissions::role_of(state.db(), space.id, user_id)
             .await?
-            .unwrap_or_else(|| SpaceRole::parse(&member.role).unwrap_or(SpaceRole::Viewer));
+            .unwrap_or(SpaceRole::Viewer);
+        let doc_count = active_doc_count(state, space.id).await?;
         items.push(SpaceDto::from_model(
             &space,
             role.as_str().to_owned(),
             doc_count,
         ));
     }
-
     Ok(PageResult::new(total, query, items))
 }
 

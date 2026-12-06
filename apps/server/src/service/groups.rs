@@ -1,21 +1,22 @@
-//! 空间权限组：READ / WRITE / MANAGE 三档，成员必须是空间成员。
+//! 全局用户组与空间上的 POSIX 式组授权。
 //!
-//! 最终空间角色 = max(直接成员角色, 所有权限组授予的最高角色)：
-//! READ -> VIEWER，WRITE -> EDITOR，MANAGE -> ADMIN。
-
-use std::collections::HashSet;
+//! 权限映射：READ -> VIEWER，WRITE -> EDITOR，MANAGE -> ADMIN。
+//! 用户最终空间角色 = max(直接成员角色, 其所属全局用户组在该空间获得的最高权限)。
 
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set,
+};
 
 use crate::dto::{
-    AddGroupMemberInput, CreateSpaceGroupInput, SpaceGroupDto, SpaceGroupMemberDto, SpaceRole,
-    UpdateSpaceGroupInput, UserBrief,
+    AddUserGroupMemberInput, CreateUserGroupInput, GrantSpaceGroupInput, SpaceGroupGrantDto,
+    SpaceRole, UpdateUserGroupInput, UserBrief, UserGroupDetailDto, UserGroupDto,
+    UserGroupMemberDto,
 };
-use crate::entities::{space_group, space_group_member, user};
+use crate::entities::{space_group_grant, user, user_group, user_group_member};
 use crate::error::{AppError, AppResult};
 use crate::ids;
-use crate::service::{audit, permissions};
+use crate::service::{audit, permissions, site};
 use crate::state::AppState;
 
 pub fn permission_to_role(permission: &str) -> Option<SpaceRole> {
@@ -43,18 +44,28 @@ fn normalize_name(name: &str) -> AppResult<String> {
     if name.chars().count() < 2 || name.chars().count() > 64 {
         return Err(crate::validation::invalid(
             "name",
-            "权限组名称需为 2～64 个字符",
+            "用户组名称需为 2～64 个字符",
         ));
     }
     Ok(name.to_owned())
 }
 
-/// 列出空间权限组及成员。
-pub async fn list(state: &AppState, user_id: i64, space_id: i64) -> AppResult<Vec<SpaceGroupDto>> {
-    permissions::require_member(state.db(), space_id, user_id).await?;
-    let groups = space_group::Entity::find()
-        .filter(space_group::Column::SpaceId.eq(space_id))
-        .order_by_asc(space_group::Column::CreatedAt)
+fn normalize_description(description: Option<String>) -> AppResult<String> {
+    let description = description.unwrap_or_default().trim().to_owned();
+    if description.chars().count() > 255 {
+        return Err(crate::validation::invalid(
+            "description",
+            "描述不能超过 255 个字符",
+        ));
+    }
+    Ok(description)
+}
+
+/// 列出全局用户组（登录用户可读取，用于空间授权选择）。
+pub async fn list_groups(state: &AppState, user_id: i64) -> AppResult<Vec<UserGroupDto>> {
+    permissions::require_user(state.db(), user_id).await?;
+    let groups = user_group::Entity::find()
+        .order_by_asc(user_group::Column::Name)
         .all(state.db())
         .await?;
     let mut result = Vec::with_capacity(groups.len());
@@ -64,269 +75,292 @@ pub async fn list(state: &AppState, user_id: i64, space_id: i64) -> AppResult<Ve
     Ok(result)
 }
 
-/// 创建权限组。
-pub async fn create(
+/// 用户组详情（站点管理员）。
+pub async fn group_detail(
     state: &AppState,
     user_id: i64,
-    space_id: i64,
-    input: CreateSpaceGroupInput,
-) -> AppResult<SpaceGroupDto> {
-    permissions::require_role(state.db(), space_id, user_id, SpaceRole::Admin).await?;
+    group_id: i64,
+) -> AppResult<UserGroupDetailDto> {
+    site::ensure_site_admin(state, user_id).await?;
+    let group = find_group(state, group_id).await?;
+    let rows = user_group_member::Entity::find()
+        .filter(user_group_member::Column::GroupId.eq(group_id))
+        .find_also_related(user::Entity)
+        .order_by_asc(user_group_member::Column::JoinedAt)
+        .all(state.db())
+        .await?;
+    let members = rows
+        .into_iter()
+        .filter_map(|(member, user)| {
+            user.map(|user| UserGroupMemberDto {
+                group_id: group_id.to_string(),
+                user: UserBrief::from(&user),
+                joined_at: crate::dto::format_time(&member.joined_at),
+            })
+        })
+        .collect();
+    Ok(UserGroupDetailDto {
+        group: group_dto(state, &group).await?,
+        members,
+    })
+}
+
+/// 创建全局用户组（站点管理员）。
+pub async fn create_group(
+    state: &AppState,
+    user_id: i64,
+    input: CreateUserGroupInput,
+) -> AppResult<UserGroupDto> {
+    site::ensure_site_admin(state, user_id).await?;
     let name = normalize_name(&input.name)?;
-    let permission = normalize_permission(&input.permission)?;
-    if space_group::Entity::find()
-        .filter(space_group::Column::SpaceId.eq(space_id))
-        .filter(space_group::Column::Name.eq(&name))
+    if user_group::Entity::find()
+        .filter(user_group::Column::Name.eq(&name))
         .one(state.db())
         .await?
         .is_some()
     {
-        return Err(AppError::Conflict("同名权限组已存在".to_owned()));
+        return Err(AppError::Conflict("同名用户组已存在".to_owned()));
     }
     let now = Utc::now().fixed_offset();
-    let model = space_group::ActiveModel {
+    let model = user_group::ActiveModel {
         id: Set(ids::next_id()),
-        space_id: Set(space_id),
         name: Set(name),
-        permission: Set(permission),
+        description: Set(normalize_description(input.description)?),
         created_by: Set(user_id),
         created_at: Set(now),
         updated_at: Set(now),
     }
     .insert(state.db())
     .await?;
-    audit::record(
-        state,
-        space_id,
-        user_id,
-        "group.create",
-        "space_group",
-        Some(model.id),
-        serde_json::json!({ "name": model.name, "permission": model.permission }),
-    )
-    .await;
     group_dto(state, &model).await
 }
 
-/// 修改权限组名称 / 权限级别。
-pub async fn update(
+/// 修改全局用户组。
+pub async fn update_group(
     state: &AppState,
     user_id: i64,
-    space_id: i64,
     group_id: i64,
-    input: UpdateSpaceGroupInput,
-) -> AppResult<SpaceGroupDto> {
-    permissions::require_role(state.db(), space_id, user_id, SpaceRole::Admin).await?;
-    let group = find_group(state, space_id, group_id).await?;
+    input: UpdateUserGroupInput,
+) -> AppResult<UserGroupDto> {
+    site::ensure_site_admin(state, user_id).await?;
+    let group = find_group(state, group_id).await?;
     let name = match input.name {
         Some(value) => Some(normalize_name(&value)?),
         None => None,
     };
-    let permission = match input.permission {
-        Some(value) => Some(normalize_permission(&value)?),
-        None => None,
-    };
     if let Some(name) = name.as_deref()
-        && space_group::Entity::find()
-            .filter(space_group::Column::SpaceId.eq(space_id))
-            .filter(space_group::Column::Name.eq(name))
-            .filter(space_group::Column::Id.ne(group_id))
+        && user_group::Entity::find()
+            .filter(user_group::Column::Name.eq(name))
+            .filter(user_group::Column::Id.ne(group_id))
             .one(state.db())
             .await?
             .is_some()
     {
-        return Err(AppError::Conflict("同名权限组已存在".to_owned()));
+        return Err(AppError::Conflict("同名用户组已存在".to_owned()));
     }
-
-    let mut active: space_group::ActiveModel = group.into();
+    let mut active: user_group::ActiveModel = group.into();
     if let Some(name) = name {
         active.name = Set(name);
     }
-    if let Some(permission) = permission {
-        active.permission = Set(permission);
+    if input.description.is_some() {
+        active.description = Set(normalize_description(input.description)?);
     }
     active.updated_at = Set(Utc::now().fixed_offset());
     let updated = active.update(state.db()).await?;
-    audit::record(
-        state,
-        space_id,
-        user_id,
-        "group.update",
-        "space_group",
-        Some(group_id),
-        serde_json::json!({ "name": updated.name, "permission": updated.permission }),
-    )
-    .await;
     group_dto(state, &updated).await
 }
 
-/// 删除权限组。
-pub async fn delete(state: &AppState, user_id: i64, space_id: i64, group_id: i64) -> AppResult<()> {
-    permissions::require_role(state.db(), space_id, user_id, SpaceRole::Admin).await?;
-    find_group(state, space_id, group_id).await?;
-    space_group::Entity::delete_by_id(group_id)
+/// 删除全局用户组；空间授权级联删除。
+pub async fn delete_group(state: &AppState, user_id: i64, group_id: i64) -> AppResult<()> {
+    site::ensure_site_admin(state, user_id).await?;
+    find_group(state, group_id).await?;
+    user_group::Entity::delete_by_id(group_id)
         .exec(state.db())
         .await?;
-    audit::record(
-        state,
-        space_id,
-        user_id,
-        "group.delete",
-        "space_group",
-        Some(group_id),
-        serde_json::Value::Null,
-    )
-    .await;
     Ok(())
 }
 
-/// 添加组成员；目标必须已经是空间成员。
-pub async fn add_member(
+/// 添加全局用户组成员。
+pub async fn add_group_member(
     state: &AppState,
     user_id: i64,
-    space_id: i64,
     group_id: i64,
-    input: AddGroupMemberInput,
-) -> AppResult<SpaceGroupDto> {
-    permissions::require_role(state.db(), space_id, user_id, SpaceRole::Admin).await?;
-    let group = find_group(state, space_id, group_id).await?;
+    input: AddUserGroupMemberInput,
+) -> AppResult<UserGroupDetailDto> {
+    site::ensure_site_admin(state, user_id).await?;
+    find_group(state, group_id).await?;
     let target_id = ids::parse_id(&input.user_id, "user_id")?;
-    permissions::require_member(state.db(), space_id, target_id).await?;
-    if space_group_member::Entity::find_by_id((group_id, target_id))
+    permissions::require_user(state.db(), target_id).await?;
+    if user_group_member::Entity::find_by_id((group_id, target_id))
         .one(state.db())
         .await?
         .is_some()
     {
-        return Err(AppError::Conflict("该用户已在权限组中".to_owned()));
+        return Err(AppError::Conflict("该用户已在用户组中".to_owned()));
     }
-    space_group_member::ActiveModel {
+    user_group_member::ActiveModel {
         group_id: Set(group_id),
         user_id: Set(target_id),
         joined_at: Set(Utc::now().fixed_offset()),
     }
     .insert(state.db())
     .await?;
+    group_detail(state, user_id, group_id).await
+}
+
+/// 移除全局用户组成员。
+pub async fn remove_group_member(
+    state: &AppState,
+    user_id: i64,
+    group_id: i64,
+    target_id: i64,
+) -> AppResult<UserGroupDetailDto> {
+    site::ensure_site_admin(state, user_id).await?;
+    find_group(state, group_id).await?;
+    user_group_member::Entity::delete_by_id((group_id, target_id))
+        .exec(state.db())
+        .await?;
+    group_detail(state, user_id, group_id).await
+}
+
+/// 列出空间上的用户组授权。
+pub async fn list_space_grants(
+    state: &AppState,
+    user_id: i64,
+    space_id: i64,
+) -> AppResult<Vec<SpaceGroupGrantDto>> {
+    permissions::require_role(state.db(), space_id, user_id, SpaceRole::Admin).await?;
+    let grants = space_group_grant::Entity::find()
+        .filter(space_group_grant::Column::SpaceId.eq(space_id))
+        .order_by_asc(space_group_grant::Column::CreatedAt)
+        .all(state.db())
+        .await?;
+    let mut result = Vec::with_capacity(grants.len());
+    for grant in grants {
+        let group = find_group(state, grant.group_id).await?;
+        result.push(SpaceGroupGrantDto {
+            space_id: space_id.to_string(),
+            group: group_dto(state, &group).await?,
+            permission: grant.permission,
+            created_at: crate::dto::format_time(&grant.created_at),
+        });
+    }
+    Ok(result)
+}
+
+/// 给空间授予全局用户组权限。
+pub async fn grant_space_group(
+    state: &AppState,
+    user_id: i64,
+    space_id: i64,
+    input: GrantSpaceGroupInput,
+) -> AppResult<SpaceGroupGrantDto> {
+    permissions::require_role(state.db(), space_id, user_id, SpaceRole::Admin).await?;
+    let group_id = ids::parse_id(&input.group_id, "group_id")?;
+    let group = find_group(state, group_id).await?;
+    let permission = normalize_permission(&input.permission)?;
+    let existing = space_group_grant::Entity::find_by_id((space_id, group_id))
+        .one(state.db())
+        .await?;
+    if existing.is_some() {
+        space_group_grant::ActiveModel {
+            space_id: Set(space_id),
+            group_id: Set(group_id),
+            permission: Set(permission.clone()),
+            created_by: Set(user_id),
+            created_at: Set(Utc::now().fixed_offset()),
+        }
+        .update(state.db())
+        .await?;
+    } else {
+        space_group_grant::ActiveModel {
+            space_id: Set(space_id),
+            group_id: Set(group_id),
+            permission: Set(permission.clone()),
+            created_by: Set(user_id),
+            created_at: Set(Utc::now().fixed_offset()),
+        }
+        .insert(state.db())
+        .await?;
+    }
     audit::record(
         state,
         space_id,
         user_id,
-        "group.member.add",
-        "space_group",
-        Some(group_id),
-        serde_json::json!({ "user_id": target_id }),
+        "group.grant",
+        "space",
+        Some(space_id),
+        serde_json::json!({ "group_id": group_id, "permission": permission }),
     )
     .await;
-    group_dto(state, &group).await
+    let grant = space_group_grant::Entity::find_by_id((space_id, group_id))
+        .one(state.db())
+        .await?
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("组授权写入失败")))?;
+    Ok(SpaceGroupGrantDto {
+        space_id: space_id.to_string(),
+        group: group_dto(state, &group).await?,
+        permission: grant.permission,
+        created_at: crate::dto::format_time(&grant.created_at),
+    })
 }
 
-/// 移除组成员。
-pub async fn remove_member(
+/// 撤销空间上的用户组授权。
+pub async fn revoke_space_group(
     state: &AppState,
     user_id: i64,
     space_id: i64,
     group_id: i64,
-    target_id: i64,
-) -> AppResult<SpaceGroupDto> {
+) -> AppResult<()> {
     permissions::require_role(state.db(), space_id, user_id, SpaceRole::Admin).await?;
-    let group = find_group(state, space_id, group_id).await?;
-    space_group_member::Entity::delete_by_id((group_id, target_id))
+    space_group_grant::Entity::delete_by_id((space_id, group_id))
         .exec(state.db())
         .await?;
-    audit::record(
-        state,
-        space_id,
-        user_id,
-        "group.member.remove",
-        "space_group",
-        Some(group_id),
-        serde_json::json!({ "user_id": target_id }),
-    )
-    .await;
-    group_dto(state, &group).await
+    Ok(())
 }
 
-async fn find_group(
-    state: &AppState,
-    space_id: i64,
-    group_id: i64,
-) -> AppResult<space_group::Model> {
-    space_group::Entity::find_by_id(group_id)
-        .filter(space_group::Column::SpaceId.eq(space_id))
-        .one(state.db())
-        .await?
-        .ok_or_else(|| AppError::NotFound("权限组不存在".to_owned()))
-}
-
-async fn group_dto(state: &AppState, group: &space_group::Model) -> AppResult<SpaceGroupDto> {
-    let rows = space_group_member::Entity::find()
-        .filter(space_group_member::Column::GroupId.eq(group.id))
-        .find_also_related(user::Entity)
-        .order_by_asc(space_group_member::Column::JoinedAt)
-        .all(state.db())
-        .await?;
-    let members = rows
-        .into_iter()
-        .filter_map(|(member, user)| {
-            user.map(|user| SpaceGroupMemberDto {
-                user: UserBrief::from(&user),
-                joined_at: crate::dto::format_time(&member.joined_at),
-            })
-        })
-        .collect();
-    Ok(SpaceGroupDto {
-        id: group.id.to_string(),
-        space_id: group.space_id.to_string(),
-        name: group.name.clone(),
-        permission: group.permission.clone(),
-        members,
-        created_at: crate::dto::format_time(&group.created_at),
-        updated_at: crate::dto::format_time(&group.updated_at),
-    })
-}
-
-/// 某用户在空间内通过权限组获得的最高角色。
+/// 用户通过全局用户组在空间获得的最高角色。
 pub async fn group_role(
     state: &AppState,
     space_id: i64,
     user_id: i64,
 ) -> AppResult<Option<SpaceRole>> {
-    let membership = space_group_member::Entity::find()
-        .filter(space_group_member::Column::UserId.eq(user_id))
+    let memberships = user_group_member::Entity::find()
+        .filter(user_group_member::Column::UserId.eq(user_id))
         .all(state.db())
         .await?;
-    if membership.is_empty() {
+    if memberships.is_empty() {
         return Ok(None);
     }
-    let group_ids: Vec<i64> = membership.into_iter().map(|m| m.group_id).collect();
-    let groups = space_group::Entity::find()
-        .filter(space_group::Column::SpaceId.eq(space_id))
-        .filter(space_group::Column::Id.is_in(group_ids))
+    let group_ids: Vec<i64> = memberships.into_iter().map(|item| item.group_id).collect();
+    let grants = space_group_grant::Entity::find()
+        .filter(space_group_grant::Column::SpaceId.eq(space_id))
+        .filter(space_group_grant::Column::GroupId.is_in(group_ids))
         .all(state.db())
         .await?;
-    Ok(groups
+    Ok(grants
         .iter()
-        .filter_map(|group| permission_to_role(&group.permission))
+        .filter_map(|grant| permission_to_role(&grant.permission))
         .max())
 }
 
-/// 有效角色（包含权限组）。
-pub async fn effective_role(
-    state: &AppState,
-    space_id: i64,
-    user_id: i64,
-) -> AppResult<Option<SpaceRole>> {
-    let direct = permissions::role_of(state.db(), space_id, user_id).await?;
-    let group = group_role(state, space_id, user_id).await?;
-    Ok(direct.max(group))
+async fn find_group(state: &AppState, group_id: i64) -> AppResult<user_group::Model> {
+    user_group::Entity::find_by_id(group_id)
+        .one(state.db())
+        .await?
+        .ok_or_else(|| AppError::NotFound("用户组不存在".to_owned()))
 }
 
-/// 组成员用户 ID 集合（用于前端过滤可选成员）。
-pub async fn group_member_ids(state: &AppState, group_id: i64) -> AppResult<HashSet<i64>> {
-    Ok(space_group_member::Entity::find()
-        .filter(space_group_member::Column::GroupId.eq(group_id))
-        .all(state.db())
-        .await?
-        .into_iter()
-        .map(|member| member.user_id)
-        .collect())
+async fn group_dto(state: &AppState, group: &user_group::Model) -> AppResult<UserGroupDto> {
+    let member_count = user_group_member::Entity::find()
+        .filter(user_group_member::Column::GroupId.eq(group.id))
+        .count(state.db())
+        .await? as i64;
+    Ok(UserGroupDto {
+        id: group.id.to_string(),
+        name: group.name.clone(),
+        description: group.description.clone(),
+        member_count,
+        created_at: crate::dto::format_time(&group.created_at),
+    })
 }

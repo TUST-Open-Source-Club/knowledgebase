@@ -35,7 +35,7 @@ pub fn api_router() -> Router<AppState> {
             "/spaces",
             spaces::router()
                 .merge(share::space_router())
-                .merge(groups::router())
+                .merge(groups::space_router())
                 .merge(audit::space_router()),
         )
         .nest("/comments", comments::router())
@@ -43,7 +43,7 @@ pub fn api_router() -> Router<AppState> {
         .nest("/search", search::router())
         .nest("/public", share::public_router())
         .nest("/site", site::router())
-        .nest("/admin", admin::router())
+        .nest("/admin", admin::router().merge(groups::admin_router()))
         .nest("/ws", ws::router())
 }
 

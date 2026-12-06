@@ -54,19 +54,30 @@ export interface SpaceMember {
 
 export type GroupPermission = 'READ' | 'WRITE' | 'MANAGE';
 
-export interface SpaceGroupMember {
+export interface UserGroup {
+  id: string;
+  name: string;
+  description: string;
+  member_count: number;
+  created_at: string;
+}
+
+export interface UserGroupMember {
+  group_id: string;
   user: UserBrief;
   joined_at: string;
 }
 
-export interface SpaceGroup {
-  id: string;
+export interface UserGroupDetail {
+  group: UserGroup;
+  members: UserGroupMember[];
+}
+
+export interface SpaceGroupGrant {
   space_id: string;
-  name: string;
+  group: UserGroup;
   permission: GroupPermission;
-  members: SpaceGroupMember[];
   created_at: string;
-  updated_at: string;
 }
 
 export interface DocumentMeta {

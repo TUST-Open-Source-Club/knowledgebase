@@ -173,43 +173,65 @@ impl SpaceMemberDto {
     }
 }
 
-/// 空间权限组。
+/// 全局用户组。
 #[derive(Debug, Clone, Serialize)]
-pub struct SpaceGroupDto {
+pub struct UserGroupDto {
     pub id: String,
-    pub space_id: String,
     pub name: String,
-    pub permission: String,
-    pub members: Vec<SpaceGroupMemberDto>,
+    pub description: String,
+    pub member_count: i64,
     pub created_at: String,
-    pub updated_at: String,
 }
 
-/// 权限组成员。
+/// 全局用户组成员。
 #[derive(Debug, Clone, Serialize)]
-pub struct SpaceGroupMemberDto {
+pub struct UserGroupMemberDto {
+    pub group_id: String,
     pub user: UserBrief,
     pub joined_at: String,
 }
 
-/// 创建权限组输入。
+/// 全局用户组详情。
+#[derive(Debug, Clone, Serialize)]
+pub struct UserGroupDetailDto {
+    pub group: UserGroupDto,
+    pub members: Vec<UserGroupMemberDto>,
+}
+
+/// 创建全局用户组。
 #[derive(Debug, Deserialize)]
-pub struct CreateSpaceGroupInput {
+pub struct CreateUserGroupInput {
     pub name: String,
-    pub permission: String,
+    pub description: Option<String>,
 }
 
-/// 修改权限组输入。
+/// 修改全局用户组。
 #[derive(Debug, Deserialize)]
-pub struct UpdateSpaceGroupInput {
+pub struct UpdateUserGroupInput {
     pub name: Option<String>,
-    pub permission: Option<String>,
+    pub description: Option<String>,
 }
 
-/// 添加权限组成员输入。
+/// 全局用户组成员输入。
 #[derive(Debug, Deserialize)]
-pub struct AddGroupMemberInput {
+pub struct AddUserGroupMemberInput {
     pub user_id: String,
+}
+
+/// 空间上的用户组授权。
+#[derive(Debug, Clone, Serialize)]
+pub struct SpaceGroupGrantDto {
+    pub space_id: String,
+    pub group: UserGroupDto,
+    pub permission: String,
+    pub created_at: String,
+}
+
+/// 给空间授权用户组。
+#[derive(Debug, Deserialize)]
+pub struct GrantSpaceGroupInput {
+    pub group_id: String,
+    pub permission: String,
 }
 
 /// 文档元数据。
