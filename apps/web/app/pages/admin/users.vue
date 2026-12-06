@@ -7,6 +7,12 @@
 
   useHead({ title: '账号管理' });
   const auth = useAuthStore();
+  const route = useRoute();
+  const router = useRouter();
+  const tab = ref(route.query.tab === 'groups' ? 'groups' : 'users');
+  const page = ref(1);
+  const pageSize = 20;
+  const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
   const users = ref<AdminUser[]>([]);
   const total = ref(0);
   const q = ref('');
@@ -26,13 +32,14 @@
     is_site_admin: false,
   });
 
-  async function load() {
+  async function load(nextPage = page.value) {
     loading.value = true;
     error.value = '';
     try {
-      const result = await adminApi.users(q.value.trim());
+      const result = await adminApi.users(q.value.trim(), nextPage, pageSize);
       users.value = result.items;
       total.value = result.total;
+      page.value = Math.min(Math.max(nextPage, 1), Math.max(1, Math.ceil(result.total / pageSize)));
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '加载账号失败';
     } finally {
@@ -182,6 +189,11 @@
     }
   }
 
+  function switchTab(next: 'users' | 'groups') {
+    tab.value = next;
+    void router.replace({ query: next === 'groups' ? { tab: 'groups' } : {} });
+  }
+
   onMounted(async () => {
     await auth.init();
     if (!auth.user?.is_site_admin) {
@@ -205,180 +217,202 @@
       <NuxtLink class="btn btn-secondary" to="/admin/site">站点身份</NuxtLink>
     </header>
 
-    <p v-if="message" class="note">{{ message }}</p>
-    <p v-if="error" class="alert">{{ error }}</p>
+    <nav class="admin-tabs" aria-label="账号管理分区">
+      <button type="button" :class="{ active: tab === 'users' }" @click="switchTab('users')">
+        用户账号
+      </button>
+      <button type="button" :class="{ active: tab === 'groups' }" @click="switchTab('groups')">
+        全局用户组
+      </button>
+    </nav>
 
-    <div class="admin-grid">
-      <section class="panel panel-pad">
-        <div class="panel-head">
-          <h2>手工创建账号</h2>
-          <span class="badge">Admin</span>
-        </div>
-        <form class="admin-form" @submit.prevent="createUser">
-          <label class="field"
-            ><span>邮箱</span><input v-model="form.email" class="input" type="email" required
-          /></label>
-          <label class="field"
-            ><span>昵称</span
-            ><input v-model="form.name" class="input" minlength="2" maxlength="32" required
-          /></label>
-          <label class="field"
-            ><span>初始密码 <em>留空自动生成</em></span
-            ><input
-              v-model="form.password"
-              class="input"
-              type="text"
-              placeholder="可选，至少 8 位含字母数字"
-          /></label>
-          <label class="toggle">
-            <input v-model="form.is_site_admin" type="checkbox" />
-            <span
-              ><strong>设为站点管理员</strong><small>管理员可以管理账号与站点身份。</small></span
-            >
-          </label>
-          <button class="btn btn-primary" type="submit" :disabled="creating">
-            {{ creating ? '创建中…' : '创建账号' }}
+    <div v-show="tab === 'users'">
+      <p v-if="message" class="note">{{ message }}</p>
+      <p v-if="error" class="alert">{{ error }}</p>
+
+      <div class="admin-grid">
+        <section class="panel panel-pad">
+          <div class="panel-head">
+            <h2>手工创建账号</h2>
+            <span class="badge">Admin</span>
+          </div>
+          <form class="admin-form" @submit.prevent="createUser">
+            <label class="field"
+              ><span>邮箱</span><input v-model="form.email" class="input" type="email" required
+            /></label>
+            <label class="field"
+              ><span>昵称</span
+              ><input v-model="form.name" class="input" minlength="2" maxlength="32" required
+            /></label>
+            <label class="field"
+              ><span>初始密码 <em>留空自动生成</em></span
+              ><input
+                v-model="form.password"
+                class="input"
+                type="text"
+                placeholder="可选，至少 8 位含字母数字"
+            /></label>
+            <label class="toggle">
+              <input v-model="form.is_site_admin" type="checkbox" />
+              <span
+                ><strong>设为站点管理员</strong><small>管理员可以管理账号与站点身份。</small></span
+              >
+            </label>
+            <button class="btn btn-primary" type="submit" :disabled="creating">
+              {{ creating ? '创建中…' : '创建账号' }}
+            </button>
+          </form>
+        </section>
+
+        <section class="panel panel-pad">
+          <div class="panel-head">
+            <h2>Excel 批量导入</h2>
+            <span class="meta">.xlsx / .xls</span>
+          </div>
+          <p class="hint">
+            列顺序：<code>email | name | password（可选） | is_site_admin（可选）</code
+            >。第一行可以是表头，密码留空会自动生成。
+          </p>
+          <a class="template-link" href="/account-import-template.xlsx" download>下载 Excel 模板</a>
+          <input
+            class="input file-input"
+            type="file"
+            accept=".xlsx,.xls"
+            @change="importFile = ($event.target as HTMLInputElement).files?.[0] ?? null"
+          />
+          <button
+            class="btn btn-secondary"
+            type="button"
+            :disabled="!importFile || importing"
+            @click="importAccounts"
+          >
+            {{ importing ? '导入中…' : '开始导入' }}
           </button>
-        </form>
+          <div v-if="importResult" class="import-result">
+            <p>
+              成功 <strong>{{ importResult.created }}</strong> 个，跳过
+              <strong>{{ importResult.skipped }}</strong> 个。
+            </p>
+            <button
+              v-if="importResult.temporary_passwords.length"
+              class="btn btn-secondary btn-sm"
+              type="button"
+              @click="downloadImportWithPasswords"
+            >
+              下载带密码的 Excel
+            </button>
+            <ul v-if="importResult.errors.length">
+              <li v-for="item in importResult.errors" :key="`${item.row}-${item.email}`">
+                第 {{ item.row }} 行 {{ item.email }}：{{ item.message }}
+              </li>
+            </ul>
+          </div>
+        </section>
+      </div>
+
+      <section v-if="temporaryPasswords.length" class="panel panel-pad passwords">
+        <div class="panel-head">
+          <h2>临时密码</h2>
+          <span class="badge">只展示一次</span>
+        </div>
+        <ul>
+          <li v-for="item in temporaryPasswords" :key="`${item.email}-${item.password}`">
+            <span>{{ item.email }}</span
+            ><code>{{ item.password }}</code>
+          </li>
+        </ul>
       </section>
 
-      <section class="panel panel-pad">
-        <div class="panel-head">
-          <h2>Excel 批量导入</h2>
-          <span class="meta">.xlsx / .xls</span>
+      <section class="panel panel-pad users-panel">
+        <div class="panel-head users-head">
+          <div>
+            <h2>用户列表</h2>
+            <span class="meta">共 {{ total }} 个账号</span>
+          </div>
+          <form class="user-search" @submit.prevent="load(1)">
+            <input v-model="q" class="input" placeholder="搜索邮箱或昵称" />
+            <button class="btn btn-secondary btn-sm" type="submit">搜索</button>
+          </form>
         </div>
-        <p class="hint">
-          列顺序：<code>email | name | password（可选） | is_site_admin（可选）</code
-          >。第一行可以是表头，密码留空会自动生成。
+
+        <div class="users-table-wrap">
+          <table class="users-table">
+            <thead>
+              <tr>
+                <th>用户</th>
+                <th>邮箱</th>
+                <th>权限</th>
+                <th>状态</th>
+                <th>创建时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="user in users" :key="user.id" :class="{ disabled: user.is_disabled }">
+                <td>
+                  <span class="user-cell"
+                    ><span class="avatar">{{ user.name.slice(0, 1) }}</span
+                    ><strong>{{ user.name }}</strong></span
+                  >
+                </td>
+                <td class="email">{{ user.email }}</td>
+                <td>
+                  <button
+                    class="badge"
+                    :class="user.is_site_admin ? 'badge-green' : 'badge-ink'"
+                    type="button"
+                    :disabled="user.id === auth.user?.id"
+                    @click="toggleAdmin(user)"
+                  >
+                    {{ user.is_site_admin ? '站点管理员' : '普通用户' }}
+                  </button>
+                </td>
+                <td>
+                  <span class="badge" :class="user.is_disabled ? 'badge' : 'badge-ink'">{{
+                    user.is_disabled ? '已禁用' : '正常'
+                  }}</span>
+                  <span v-if="user.totp_enabled" class="badge badge-green">2FA</span>
+                </td>
+                <td class="meta">{{ new Date(user.created_at).toLocaleDateString() }}</td>
+                <td class="actions">
+                  <button class="btn btn-ghost btn-sm" type="button" @click="resetPassword(user)">
+                    重置密码
+                  </button>
+                  <button
+                    v-if="user.totp_enabled"
+                    class="btn btn-ghost btn-sm"
+                    type="button"
+                    @click="disableUserTotp(user)"
+                  >
+                    关闭 2FA
+                  </button>
+                  <button
+                    class="btn btn-ghost btn-sm"
+                    type="button"
+                    :disabled="user.id === auth.user?.id"
+                    @click="toggleDisabled(user)"
+                  >
+                    {{ user.is_disabled ? '启用' : '禁用' }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="!loading && users.length === 0" class="empty-state">
+          <strong>没有匹配的账号</strong><span>换个关键词，或创建第一个账号。</span>
         </p>
-        <a class="template-link" href="/account-import-template.xlsx" download>下载 Excel 模板</a>
-        <input
-          class="input file-input"
-          type="file"
-          accept=".xlsx,.xls"
-          @change="importFile = ($event.target as HTMLInputElement).files?.[0] ?? null"
-        />
-        <button
-          class="btn btn-secondary"
-          type="button"
-          :disabled="!importFile || importing"
-          @click="importAccounts"
-        >
-          {{ importing ? '导入中…' : '开始导入' }}
-        </button>
-        <div v-if="importResult" class="import-result">
-          <p>
-            成功 <strong>{{ importResult.created }}</strong> 个，跳过
-            <strong>{{ importResult.skipped }}</strong> 个。
-          </p>
-          <button
-            v-if="importResult.temporary_passwords.length"
-            class="btn btn-secondary btn-sm"
-            type="button"
-            @click="downloadImportWithPasswords"
-          >
-            下载带密码的 Excel
+        <div v-if="pageCount > 1" class="admin-pager">
+          <button type="button" :disabled="page <= 1" @click="load(page - 1)">上一页</button>
+          <span>{{ page }} / {{ pageCount }} · 共 {{ total }} 个</span>
+          <button type="button" :disabled="page >= pageCount" @click="load(page + 1)">
+            下一页
           </button>
-          <ul v-if="importResult.errors.length">
-            <li v-for="item in importResult.errors" :key="`${item.row}-${item.email}`">
-              第 {{ item.row }} 行 {{ item.email }}：{{ item.message }}
-            </li>
-          </ul>
         </div>
       </section>
     </div>
 
-    <section v-if="temporaryPasswords.length" class="panel panel-pad passwords">
-      <div class="panel-head">
-        <h2>临时密码</h2>
-        <span class="badge">只展示一次</span>
-      </div>
-      <ul>
-        <li v-for="item in temporaryPasswords" :key="`${item.email}-${item.password}`">
-          <span>{{ item.email }}</span
-          ><code>{{ item.password }}</code>
-        </li>
-      </ul>
-    </section>
-
-    <section class="panel panel-pad users-panel">
-      <div class="panel-head users-head">
-        <div>
-          <h2>用户列表</h2>
-          <span class="meta">共 {{ total }} 个账号</span>
-        </div>
-        <form class="user-search" @submit.prevent="load">
-          <input v-model="q" class="input" placeholder="搜索邮箱或昵称" />
-          <button class="btn btn-secondary btn-sm" type="submit">搜索</button>
-        </form>
-      </div>
-
-      <table class="users-table">
-        <thead>
-          <tr>
-            <th>用户</th>
-            <th>邮箱</th>
-            <th>权限</th>
-            <th>状态</th>
-            <th>创建时间</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="user in users" :key="user.id" :class="{ disabled: user.is_disabled }">
-            <td>
-              <span class="user-cell"
-                ><span class="avatar">{{ user.name.slice(0, 1) }}</span
-                ><strong>{{ user.name }}</strong></span
-              >
-            </td>
-            <td class="email">{{ user.email }}</td>
-            <td>
-              <button
-                class="badge"
-                :class="user.is_site_admin ? 'badge-green' : 'badge-ink'"
-                type="button"
-                :disabled="user.id === auth.user?.id"
-                @click="toggleAdmin(user)"
-              >
-                {{ user.is_site_admin ? '站点管理员' : '普通用户' }}
-              </button>
-            </td>
-            <td>
-              <span class="badge" :class="user.is_disabled ? 'badge' : 'badge-ink'">{{
-                user.is_disabled ? '已禁用' : '正常'
-              }}</span>
-              <span v-if="user.totp_enabled" class="badge badge-green">2FA</span>
-            </td>
-            <td class="meta">{{ new Date(user.created_at).toLocaleDateString() }}</td>
-            <td class="actions">
-              <button class="btn btn-ghost btn-sm" type="button" @click="resetPassword(user)">
-                重置密码
-              </button>
-              <button
-                v-if="user.totp_enabled"
-                class="btn btn-ghost btn-sm"
-                type="button"
-                @click="disableUserTotp(user)"
-              >
-                关闭 2FA
-              </button>
-              <button
-                class="btn btn-ghost btn-sm"
-                type="button"
-                :disabled="user.id === auth.user?.id"
-                @click="toggleDisabled(user)"
-              >
-                {{ user.is_disabled ? '启用' : '禁用' }}
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <p v-if="!loading && users.length === 0" class="empty-state">
-        <strong>没有匹配的账号</strong><span>换个关键词，或创建第一个账号。</span>
-      </p>
-    </section>
+    <AdminGroupsPanel v-if="tab === 'groups'" />
   </section>
 </template>
 
@@ -486,6 +520,68 @@
     border-radius: 4px;
     background: #f0eee9;
     color: var(--ink-soft);
+  }
+  .admin-tabs {
+    display: inline-flex;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    margin: 0 0 1rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #faf9f6;
+  }
+  .admin-tabs button {
+    padding: 0.4rem 0.7rem;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted-ink);
+    font: inherit;
+    font-size: 0.74rem;
+    cursor: pointer;
+  }
+  .admin-tabs button.active {
+    background: #fff;
+    box-shadow: var(--shadow-sm);
+    color: var(--ink);
+    font-weight: 650;
+  }
+  .users-table-wrap {
+    max-height: 460px;
+    overflow: auto;
+    scrollbar-width: thin;
+    border-radius: 8px;
+  }
+  .users-table thead {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    background: #fff;
+  }
+  .admin-pager {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-top: 0.7rem;
+    margin-top: 0.5rem;
+    border-top: 1px solid #f3f1ec;
+    color: var(--muted-ink);
+    font-size: 0.7rem;
+  }
+  .admin-pager button {
+    padding: 0.25rem 0.55rem;
+    border: 1px solid #e7e3dc;
+    border-radius: 5px;
+    background: #fff;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 0.68rem;
+    cursor: pointer;
+  }
+  .admin-pager button:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .users-panel {
     margin-top: 1rem;

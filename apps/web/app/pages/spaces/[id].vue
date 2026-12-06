@@ -713,8 +713,12 @@
                 授权
               </button>
             </form>
-            <NuxtLink v-if="auth.user?.is_site_admin" class="group-admin-link" to="/admin/groups">
-              管理全局用户组 →
+            <NuxtLink
+              v-if="auth.user?.is_site_admin"
+              class="group-admin-link"
+              to="/admin/users?tab=groups"
+            >
+              账号与用户组管理 →
             </NuxtLink>
           </div>
         </details>
