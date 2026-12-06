@@ -99,8 +99,9 @@
     }
   }
 
-  async function removeMember(userId: string) {
+  async function removeMember(userId: string, userName: string) {
     if (!selected.value) return;
+    if (!window.confirm(`从用户组移除「${userName}」？`)) return;
     try {
       selected.value = await groupApi.removeMember(selected.value.group.id, userId);
       await load();
@@ -162,8 +163,14 @@
               <strong>{{ group.name }}</strong>
               <small>{{ group.member_count }} 人 · {{ group.description || '无描述' }}</small>
             </button>
-            <button type="button" class="icon-btn danger" title="删除" @click="removeGroup(group)">
-              ×
+            <button
+              type="button"
+              class="icon-btn danger"
+              title="删除用户组"
+              aria-label="删除用户组"
+              @click="removeGroup(group)"
+            >
+              🗑
             </button>
           </li>
         </ul>
@@ -193,8 +200,12 @@
             ><strong>{{ member.user.name }}</strong
             ><small>{{ member.user.id }}</small></span
           >
-          <button type="button" class="btn btn-ghost btn-sm" @click="removeMember(member.user.id)">
-            移出
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm danger-text"
+            @click="removeMember(member.user.id, member.user.name)"
+          >
+            🗑 移出
           </button>
         </li>
       </ul>
@@ -217,7 +228,7 @@
         <span class="selected-list">
           <span v-for="user in selectedUsers" :key="user.id" class="selected-chip">
             {{ user.name }}
-            <button type="button" @click="toggleCandidate(user)">×</button>
+            <button type="button" title="取消选择" @click="toggleCandidate(user)">−</button>
           </span>
         </span>
         <button class="btn btn-primary btn-sm" type="button" @click="addMembers">
@@ -332,6 +343,9 @@
     font: inherit;
     font-size: 0.68rem;
     cursor: pointer;
+  }
+  .danger-text {
+    color: #b42318;
   }
   .add-member {
     display: flex;

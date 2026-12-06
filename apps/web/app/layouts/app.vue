@@ -145,7 +145,7 @@
         run: () => window.open(`/documents/${doc.id}`, '_blank'),
       },
       { label: '导出 Markdown', icon: '⇩', run: exportTreeDoc },
-      { label: '删除', icon: '×', danger: true, run: deleteTreeDoc },
+      { label: '删除', icon: '🗑', danger: true, run: deleteTreeDoc },
     ];
   });
 
@@ -198,7 +198,7 @@
       { label: '打开知识库', icon: '↗', run: () => navigateTo(`/spaces/${space.id}`) },
       { label: '重命名', icon: '✎', run: renameSidebarSpace },
       ...(space.my_role === 'OWNER'
-        ? [{ label: '删除知识库', icon: '×', danger: true, run: deleteSidebarSpace }]
+        ? [{ label: '删除知识库', icon: '🗑', danger: true, run: deleteSidebarSpace }]
         : []),
     ];
   });
@@ -647,13 +647,21 @@
     white-space: nowrap;
   }
   .logout {
-    padding: 0.3rem;
-    border: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.32rem 0.5rem;
+    border: 1px solid var(--line);
     border-radius: 6px;
-    background: transparent;
-    color: #9a9ea7;
-    font-size: 0.85rem;
+    background: #fff;
+    color: var(--muted-ink);
+    font-size: 0.66rem;
+    white-space: nowrap;
     cursor: pointer;
+  }
+  .logout-icon {
+    color: #b44a31;
+    font-size: 0.8rem;
   }
   .logout:hover {
     background: rgb(23 27 37 / 5%);

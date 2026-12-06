@@ -282,7 +282,7 @@
     { label: '重命名文档', icon: '✎', run: renameFromMenu },
     { label: '导出 Markdown', icon: '⇩', run: exportDocument },
     { label: '分享只读链接', icon: '↗', run: shareDocument },
-    { label: '删除文档', icon: '×', danger: true, run: deleteDocument },
+    { label: '删除文档', icon: '🗑', danger: true, run: deleteDocument },
   ]);
 
   async function deleteDocument() {

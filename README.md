@@ -196,6 +196,8 @@ docker compose pull
 docker compose up -d
 ```
 
+Compose 内置 Watchtower，只监控带 `watchtower.enable` 标签的 `server` / `web` 镜像；GHCR 的 `latest` 更新后会自动拉取并滚动重启这两个服务，数据库和 edge 不会被自动更新。
+
 镜像由 GitHub Actions 在 `main` / `v*` 标签推送时构建并发布到 GHCR：
 
 - `ghcr.io/tust-open-source-club/knowledgebase-server`

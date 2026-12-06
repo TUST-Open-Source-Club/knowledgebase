@@ -257,6 +257,7 @@
   }
 
   async function removeGroupGrant(grant: SpaceGroupGrant) {
+    if (!window.confirm(`撤销「${grant.group.name}」在本空间的用户组授权？`)) return;
     try {
       await spaceApi.revokeGroupGrant(spaceId.value, grant.group.id);
       await load();
@@ -360,7 +361,7 @@
     ...(isOwner.value ? [{ label: '重命名知识库', icon: '✎', run: renameSpace }] : []),
     { label: '导出为 ZIP', icon: '⇩', run: exportSpace },
     { label: '分享知识库', icon: '↗', run: shareSpace },
-    ...(isOwner.value ? [{ label: '删除知识库', icon: '×', danger: true, run: deleteSpace }] : []),
+    ...(isOwner.value ? [{ label: '删除知识库', icon: '🗑', danger: true, run: deleteSpace }] : []),
   ]);
 
   async function shareSpace() {
@@ -614,9 +615,10 @@
                 class="icon-btn danger"
                 type="button"
                 title="移除成员"
+                aria-label="移除成员"
                 @click="removeMember(member)"
               >
-                ×
+                🗑
               </button>
             </li>
           </ul>
@@ -679,9 +681,10 @@
                   class="icon-btn danger"
                   type="button"
                   title="撤销用户组授权"
+                  aria-label="撤销用户组授权"
                   @click="removeGroupGrant(grant)"
                 >
-                  ×
+                  🗑
                 </button>
               </div>
               <small v-if="grant.group.description" class="group-desc">{{

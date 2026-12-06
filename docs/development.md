@@ -395,6 +395,8 @@ docker compose up -d --build
 - `ghcr.io/tust-open-source-club/knowledgebase-server`
 - `ghcr.io/tust-open-source-club/knowledgebase-web`
 
+Compose 中的 Watchtower 每 5 分钟检查一次 GHCR `latest`，只更新带 `com.centurylinklabs.watchtower.enable=true` 标签的 server / web，并清理旧镜像；数据库和 edge 不自动更新。
+
 ## 常见问题
 
 **Q：启动时报「缺少必填环境变量 `DATABASE_URL`」？**
