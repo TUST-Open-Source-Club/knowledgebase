@@ -673,7 +673,7 @@ erDiagram
 | `id` | bigint | PK | 雪花 ID |
 | `doc_id` | bigint | NOT NULL, FK → documents.id, ON DELETE CASCADE | 所属文档 |
 | `parent_id` | bigint | NULL, FK → comments.id, ON DELETE CASCADE | 父评论；v1 只支持一级回复 |
-| `anchor_start` / `anchor_end` | int | NULL | 文本锚点的字符区间 |
+| `anchor_start` / `anchor_end` | int | NULL | 历史文本锚点；新评论为整篇文档级，不再写入 |
 | `body` | text | NOT NULL | 评论内容 |
 | `author_id` | bigint | NOT NULL, FK → users.id | 作者 |
 | `resolved` | boolean | NOT NULL, DEFAULT false | 是否已解决 |
@@ -985,7 +985,7 @@ flowchart LR
 
 ### P1：体验完整（PRD §3.2）
 
-- [x] 评论系统（文档内评论、线程、回复、标记已解决、文本锚点；@提及 UI 待补）
+- [x] 评论系统（整篇文档级评论、线程、回复、标记已解决；@提及 UI 待补）
 - [x] 媒体附件（图片 / 视频 / 文件，单文件 ≤ 20MB，编辑器上传入口）
 - [x] 全文搜索（标题 + 正文，高亮片段）
 - [x] 回收站界面（空间级列表与还原）

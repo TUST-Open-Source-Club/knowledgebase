@@ -282,7 +282,7 @@ P2 已启用 `parent_id` 树形目录：`GET /spaces/{id}/documents` 返回平�
 
 |方法|路径|权限|请求/参数|响应|
 |---|---|---|---|---|
-|GET|`/api/v1/documents/{id}/comments`|空间成员|query `resolved?`、`anchor?`|`Comment[]`（按线程组织）|
+|GET|`/api/v1/documents/{id}/comments`|空间成员|query `resolved?`|`Comment[]`（按线程组织，整篇文档级）|
 |POST|`/api/v1/documents/{id}/comments`|空间成员|body `CommentInput`|`Comment`|
 |POST|`/api/v1/comments/{id}/replies`|空间成员|body `CommentInput`（无 anchor）|`Comment`|
 |POST|`/api/v1/comments/{id}/resolve`|空间成员|\-|`Comment`|
@@ -292,10 +292,10 @@ P2 已启用 `parent_id` 树形目录：`GET /spaces/{id}/documents` 返回平�
 
 |字段|类型|必填|说明|
 |---|---|---|---|
-|`anchor`|`CommentAnchor`|顶层评论必填|锚定位置|
+|`anchor`|`CommentAnchor`|可选（旧数据兼容；新评论不写入）|历史文本锚点|
 |`body`|string|是|评论内容（Markdown 子集，支持 @提及）|
 
-**CommentAnchor**：`{ "type": "text", "start": number, "end": number }`——基于所在版本 Markdown 文本的字符区间；前端负责将区间映射到编辑器选区（映射方案见 §12 待定事项）。若文本已变更导致锚点失效，评论仍展示但高亮缺失。
+**CommentAnchor**：`{ "type": "text", "start": number, "end": number }`。评论已改为**针对整篇文档**，新评论不再写锚点；该字段仅用于兼容历史数据，前端不再展示字符区间。
 
 **Comment**：`id`、`doc_id`、`anchor`、`body`、`author: UserBrief`、`replies: Comment[]`、`resolved: boolean`、`created_at`。
 

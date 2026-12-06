@@ -52,24 +52,14 @@ pub async fn create_comment(
 ) -> AppResult<CommentDto> {
     let (document, _) = permissions::document_for_member(state.db(), doc_id, user_id).await?;
     let body = validation::comment_body(&input.body)?;
-    let anchor = input
-        .anchor
-        .ok_or_else(|| validation::invalid("anchor", "顶层评论必须提供文本锚点"))?;
-    if !anchor.is_valid() {
-        return Err(validation::invalid("anchor", "评论锚点不合法"));
-    }
-    let len = document.content.chars().count();
-    if anchor.end > len {
-        return Err(validation::invalid("anchor", "评论锚点超出文档范围"));
-    }
 
     let now = Utc::now().fixed_offset();
     let model = comment::ActiveModel {
         id: Set(ids::next_id()),
         doc_id: Set(document.id),
         parent_id: Set(None),
-        anchor_start: Set(Some(anchor.start as i32)),
-        anchor_end: Set(Some(anchor.end as i32)),
+        anchor_start: Set(None),
+        anchor_end: Set(None),
         body: Set(body),
         author_id: Set(user_id),
         resolved: Set(false),

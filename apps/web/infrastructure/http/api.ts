@@ -155,10 +155,8 @@ export const commentApi = {
     apiFetch<Comment[]>(
       `/documents/${docId}/comments${resolved === undefined ? '' : `?resolved=${resolved}`}`
     ),
-  create: (
-    docId: string,
-    input: { anchor: { type: 'text'; start: number; end: number }; body: string }
-  ) => apiFetch<Comment>(`/documents/${docId}/comments`, { method: 'POST', body: input }),
+  create: (docId: string, body: string) =>
+    apiFetch<Comment>(`/documents/${docId}/comments`, { method: 'POST', body: { body } }),
   reply: (commentId: string, body: string) =>
     apiFetch<Comment>(`/comments/${commentId}/replies`, { method: 'POST', body: { body } }),
   resolve: (commentId: string) =>

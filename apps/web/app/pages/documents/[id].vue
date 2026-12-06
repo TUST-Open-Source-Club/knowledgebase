@@ -32,8 +32,6 @@
   const diffText = ref('');
   const comments = ref<Comment[]>([]);
   const commentBody = ref('');
-  const anchorStart = ref(0);
-  const anchorEnd = ref(1);
   const commentError = ref('');
   const shareUrl = ref('');
   const shareBusy = ref(false);
@@ -373,16 +371,8 @@
   async function addComment() {
     commentError.value = '';
     if (!commentBody.value.trim()) return;
-    const length = [...content.value].length;
-    if (anchorStart.value < 0 || anchorEnd.value <= anchorStart.value || anchorEnd.value > length) {
-      commentError.value = '锚点范围不合法';
-      return;
-    }
     try {
-      await commentApi.create(docId.value, {
-        anchor: { type: 'text', start: anchorStart.value, end: anchorEnd.value },
-        body: commentBody.value.trim(),
-      });
+      await commentApi.create(docId.value, commentBody.value.trim());
       commentBody.value = '';
       await loadComments();
     } catch (cause) {
@@ -593,11 +583,6 @@
           </div>
           <form class="comment-form" @submit.prevent="addComment">
             <textarea v-model="commentBody" rows="2" maxlength="10000" placeholder="写下评论…" />
-            <div class="anchor-row">
-              <label>锚点 <input v-model.number="anchorStart" type="number" min="0" /></label>
-              <span>–</span>
-              <label><input v-model.number="anchorEnd" type="number" min="1" /></label>
-            </div>
             <p v-if="commentError" class="comment-error">{{ commentError }}</p>
             <button type="submit">发表评论</button>
           </form>
@@ -609,9 +594,6 @@
             >
               <div class="comment-head">
                 <strong>{{ comment.author.name }}</strong>
-                <span v-if="comment.anchor"
-                  >字符 {{ comment.anchor.start }}–{{ comment.anchor.end }}</span
-                >
               </div>
               <p>{{ comment.body }}</p>
               <div class="comment-actions">
@@ -881,21 +863,6 @@
     border: 1px solid #e5e7eb;
     border-radius: 0.6rem;
     font: inherit;
-  }
-  .anchor-row {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    color: #6b7280;
-    font-size: 0.75rem;
-  }
-  .anchor-row label {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-  }
-  .anchor-row input {
-    width: 4rem;
   }
   .comment-form button {
     background: #e86f4f;
