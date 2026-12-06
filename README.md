@@ -33,6 +33,7 @@
 | 公开知识库开关、`/p/{slug}` 无登录访问 | P2 | ✅ 已实现 |
 | Markdown / Word 导入、知识库 ZIP 导出 | P2 | ✅ 已实现 |
 | 两级账号权限、注册开关、手工建号、Excel 导入 | P2 | ✅ 已实现 |
+| 空间权限组（只读 / 读写 / 管理） | P2 | ✅ 已实现 |
 | 健康检查 `/healthz`、`/readyz` | P0 | ✅ 已实现 |
 
 完整能力矩阵与演进路线见 [`docs/architecture.md`](docs/architecture.md)。
@@ -53,7 +54,7 @@ flowchart LR
 
 - 前端 `apps/web`：Nuxt 4 渲染层 + Clean Architecture 四层业务内核，Markdown 编辑器使用 Milkdown。
 - 后端 `apps/server`：Axum HTTP 层 + SeaORM 数据访问，统一错误模型与中间件。
-- 迁移 `crates/migration`：SeaORM 迁移，12 张表，独立二进制执行。
+- 迁移 `crates/migration`：SeaORM 迁移，14 张表，独立二进制执行。
 - 同一份后端代码通过 `DATABASE_URL` 支持 PostgreSQL / MySQL / SQLite。
 
 ## 技术栈
@@ -93,7 +94,7 @@ tustosc-knowledgebase/
 │   │       ├── state.rs        # AppState
 │   │       ├── telemetry.rs    # tracing 初始化
 │   │       ├── routes/         # HTTP 入口（health 已实现）
-│   │       └── entities/       # SeaORM 实体（12 张表）
+│   │       └── entities/       # SeaORM 实体（14 张表）
 │   └── web/                    # Nuxt 4 前端（knowledgebase-web）
 │       ├── app/                # 页面、组件、布局、composable
 │       ├── domain/ · application/ · interface-adapters/ · infrastructure/

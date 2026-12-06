@@ -135,9 +135,11 @@ pub async fn resolve_comment(
 /// 删除评论：作者本人或空间 ADMIN 及以上。
 pub async fn delete_comment(state: &AppState, user_id: i64, comment_id: i64) -> AppResult<()> {
     let model = find_comment(state, comment_id).await?;
-    let (_, member) = permissions::document_for_member(state.db(), model.doc_id, user_id).await?;
-    let role = SpaceRole::parse(&member.role)
-        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("非法空间角色")))?;
+    let document = permissions::find_active_document(state.db(), model.doc_id).await?;
+    permissions::require_member(state.db(), document.space_id, user_id).await?;
+    let role = permissions::role_of(state.db(), document.space_id, user_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("空间不存在".to_owned()))?;
     if model.author_id != user_id && role < SpaceRole::Admin {
         return Err(AppError::Forbidden("只能删除自己的评论".to_owned()));
     }

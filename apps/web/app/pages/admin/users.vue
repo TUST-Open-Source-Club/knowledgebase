@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { ApiError } from '@infrastructure/http/client';
   import { adminApi } from '@infrastructure/http/api';
+  import * as XLSX from 'xlsx';
   import type { AdminUser, ImportUsersResult } from '~/types/api';
   definePageMeta({ layout: 'app' });
 
@@ -115,6 +116,54 @@
     }
   }
 
+  async function downloadImportWithPasswords() {
+    if (!importFile.value || !importResult.value?.temporary_passwords.length) return;
+    try {
+      const passwords = new Map(
+        importResult.value.temporary_passwords.map((item) => [
+          item.email.trim().toLowerCase(),
+          item.password,
+        ])
+      );
+      const workbook = XLSX.read(await importFile.value.arrayBuffer(), { type: 'array' });
+      const sheetName = workbook.SheetNames[0];
+      const sheet = sheetName ? workbook.Sheets[sheetName] : undefined;
+      if (!sheet) throw new Error('Excel 中没有工作表');
+      const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+        header: 1,
+        defval: '',
+        blankrows: true,
+      });
+      let emailColumn = 0;
+      let passwordColumn = 2;
+      let startRow = 0;
+      const header = (rows[0] ?? []).map((cell) => String(cell).trim().toLowerCase());
+      const emailIndex = header.findIndex((cell) => cell === 'email' || cell === '邮箱');
+      if (emailIndex !== -1) {
+        emailColumn = emailIndex;
+        const passwordIndex = header.findIndex((cell) => cell === 'password' || cell === '密码');
+        passwordColumn = passwordIndex === -1 ? 2 : passwordIndex;
+        startRow = 1;
+      }
+      for (let index = startRow; index < rows.length; index += 1) {
+        const row = rows[index] ?? [];
+        const email = String(row[emailColumn] ?? '')
+          .trim()
+          .toLowerCase();
+        const password = passwords.get(email);
+        if (!password) continue;
+        const address = XLSX.utils.encode_cell({ r: index, c: passwordColumn });
+        const previous = sheet[address] as { s?: unknown } | undefined;
+        sheet[address] = { ...(previous?.s ? { s: previous.s } : {}), t: 's', v: password };
+      }
+      const base = importFile.value.name.replace(/\.xlsx?$/i, '');
+      XLSX.writeFile(workbook, `${base}-with-passwords.xlsx`);
+      message.value = '已生成带临时密码的 Excel。';
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : '生成带密码 Excel 失败';
+    }
+  }
+
   async function importAccounts() {
     if (!importFile.value) return;
     importing.value = true;
@@ -222,6 +271,14 @@
             成功 <strong>{{ importResult.created }}</strong> 个，跳过
             <strong>{{ importResult.skipped }}</strong> 个。
           </p>
+          <button
+            v-if="importResult.temporary_passwords.length"
+            class="btn btn-secondary btn-sm"
+            type="button"
+            @click="downloadImportWithPasswords"
+          >
+            下载带密码的 Excel
+          </button>
           <ul v-if="importResult.errors.length">
             <li v-for="item in importResult.errors" :key="`${item.row}-${item.email}`">
               第 {{ item.row }} 行 {{ item.email }}：{{ item.message }}

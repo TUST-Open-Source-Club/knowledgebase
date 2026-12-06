@@ -173,6 +173,45 @@ impl SpaceMemberDto {
     }
 }
 
+/// 空间权限组。
+#[derive(Debug, Clone, Serialize)]
+pub struct SpaceGroupDto {
+    pub id: String,
+    pub space_id: String,
+    pub name: String,
+    pub permission: String,
+    pub members: Vec<SpaceGroupMemberDto>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// 权限组成员。
+#[derive(Debug, Clone, Serialize)]
+pub struct SpaceGroupMemberDto {
+    pub user: UserBrief,
+    pub joined_at: String,
+}
+
+/// 创建权限组输入。
+#[derive(Debug, Deserialize)]
+pub struct CreateSpaceGroupInput {
+    pub name: String,
+    pub permission: String,
+}
+
+/// 修改权限组输入。
+#[derive(Debug, Deserialize)]
+pub struct UpdateSpaceGroupInput {
+    pub name: Option<String>,
+    pub permission: Option<String>,
+}
+
+/// 添加权限组成员输入。
+#[derive(Debug, Deserialize)]
+pub struct AddGroupMemberInput {
+    pub user_id: String,
+}
+
 /// 文档元数据。
 #[derive(Debug, Clone, Serialize)]
 pub struct DocumentMetaDto {

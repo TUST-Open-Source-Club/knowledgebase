@@ -10,6 +10,7 @@ pub mod audit;
 pub mod auth;
 pub mod comments;
 pub mod documents;
+pub mod groups;
 pub mod health;
 pub mod media;
 pub mod search;
@@ -34,6 +35,7 @@ pub fn api_router() -> Router<AppState> {
             "/spaces",
             spaces::router()
                 .merge(share::space_router())
+                .merge(groups::router())
                 .merge(audit::space_router()),
         )
         .nest("/comments", comments::router())

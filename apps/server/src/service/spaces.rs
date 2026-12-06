@@ -40,7 +40,14 @@ pub async fn list_spaces(
             continue;
         };
         let doc_count = active_doc_count(state, space.id).await?;
-        items.push(SpaceDto::from_model(&space, member.role, doc_count));
+        let role = permissions::role_of(state.db(), space.id, user_id)
+            .await?
+            .unwrap_or_else(|| SpaceRole::parse(&member.role).unwrap_or(SpaceRole::Viewer));
+        items.push(SpaceDto::from_model(
+            &space,
+            role.as_str().to_owned(),
+            doc_count,
+        ));
     }
 
     Ok(PageResult::new(total, query, items))
@@ -92,10 +99,17 @@ pub async fn create_space(
 
 /// 查看空间详情（仅成员）。
 pub async fn get_space(state: &AppState, user_id: i64, space_id: i64) -> AppResult<SpaceDto> {
-    let member = permissions::require_member(state.db(), space_id, user_id).await?;
+    permissions::require_member(state.db(), space_id, user_id).await?;
+    let role = permissions::role_of(state.db(), space_id, user_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("空间不存在".to_owned()))?;
     let model = permissions::find_space(state.db(), space_id).await?;
     let doc_count = active_doc_count(state, space_id).await?;
-    Ok(SpaceDto::from_model(&model, member.role, doc_count))
+    Ok(SpaceDto::from_model(
+        &model,
+        role.as_str().to_owned(),
+        doc_count,
+    ))
 }
 
 /// 修改空间名称 / 描述（仅 OWNER，按 PRD 权限矩阵）。
@@ -136,9 +150,15 @@ pub async fn update_space(
         serde_json::json!({ "name": updated.name }),
     )
     .await;
-    let member = permissions::require_member(state.db(), space_id, user_id).await?;
+    let role = permissions::role_of(state.db(), space_id, user_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("空间不存在".to_owned()))?;
     let doc_count = active_doc_count(state, space_id).await?;
-    Ok(SpaceDto::from_model(&updated, member.role, doc_count))
+    Ok(SpaceDto::from_model(
+        &updated,
+        role.as_str().to_owned(),
+        doc_count,
+    ))
 }
 
 /// 删除空间；空间内成员、文档、版本由外键级联删除。

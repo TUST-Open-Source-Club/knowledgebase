@@ -2,6 +2,7 @@
   import { computed, onMounted, ref, watch } from 'vue';
   import { documentApi, spaceApi } from '@infrastructure/http/api';
   import type { DocumentMeta, Space } from '~/types/api';
+  import { roleLabel } from '~/utils/permissions';
 
   const site = await useSiteSettings();
   const auth = useAuthStore();
@@ -307,7 +308,7 @@
             >
               <span class="space-symbol">{{ space.name.slice(0, 1) }}</span>
               <span class="space-name">{{ space.name }}</span>
-              <span class="space-role">{{ space.my_role }}</span>
+              <span class="space-role">{{ roleLabel(space.my_role) }}</span>
             </NuxtLink>
             <p v-if="!loading && spaces.length === 0" class="sidebar-empty">还没有空间</p>
           </div>

@@ -1463,3 +1463,108 @@ async fn totp_accepts_pasted_secret_and_admin_can_disable() {
     assert_eq!(status, StatusCode::OK, "{logged_in}");
     assert!(logged_in["access_token"].as_str().is_some());
 }
+
+#[tokio::test]
+async fn group_permissions_grant_and_revoke_space_roles() {
+    let app = build_router(test_state().await);
+    let (owner_token, _) = register(&app, "group-owner@example.com").await;
+    let (viewer_token, viewer_id) = register(&app, "group-viewer@example.com").await;
+    let (_, space) = send(
+        &app,
+        Method::POST,
+        "/api/v1/spaces",
+        Some(&owner_token),
+        Some(json!({ "name": "分组权限空间" })),
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/members"),
+        Some(&owner_token),
+        Some(json!({ "user_id": viewer_id, "role": "VIEWER" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // VIEWER 直接角色不能建文档。
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&viewer_token),
+        Some(json!({ "title": "组权限文档" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, group) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/groups"),
+        Some(&owner_token),
+        Some(json!({ "name": "编辑组", "permission": "WRITE" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{group}");
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/groups/{group_id}/members"),
+        Some(&owner_token),
+        Some(json!({ "user_id": viewer_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, doc) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&viewer_token),
+        Some(json!({ "title": "组权限文档" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{doc}");
+
+    // 提升组为 MANAGE 后，组成员可以管理成员。
+    let (status, _) = send(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/spaces/{space_id}/groups/{group_id}"),
+        Some(&owner_token),
+        Some(json!({ "permission": "MANAGE" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, members) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/spaces/{space_id}/members"),
+        Some(&viewer_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{members}");
+
+    let (status, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/spaces/{space_id}/groups/{group_id}/members/{viewer_id}"),
+        Some(&owner_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&viewer_token),
+        Some(json!({ "title": "撤销后文档" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

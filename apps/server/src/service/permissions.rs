@@ -8,7 +8,7 @@
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
 use crate::dto::SpaceRole;
-use crate::entities::{document, space, space_member};
+use crate::entities::{document, space, space_group, space_group_member, space_member};
 use crate::error::{AppError, AppResult};
 
 /// 读取用户在指定空间的角色；不是成员时返回 `None`。
@@ -22,7 +22,28 @@ pub async fn role_of(
         .filter(space_member::Column::UserId.eq(user_id))
         .one(db)
         .await?;
-    Ok(member.and_then(|member| SpaceRole::parse(&member.role)))
+    if member.is_none() {
+        return Ok(None);
+    }
+    let direct = member.and_then(|member| SpaceRole::parse(&member.role));
+    let memberships = space_group_member::Entity::find()
+        .filter(space_group_member::Column::UserId.eq(user_id))
+        .all(db)
+        .await?;
+    let group_ids: Vec<i64> = memberships.into_iter().map(|item| item.group_id).collect();
+    let group_role = if group_ids.is_empty() {
+        None
+    } else {
+        space_group::Entity::find()
+            .filter(space_group::Column::SpaceId.eq(space_id))
+            .filter(space_group::Column::Id.is_in(group_ids))
+            .all(db)
+            .await?
+            .iter()
+            .filter_map(|group| crate::service::groups::permission_to_role(&group.permission))
+            .max()
+    };
+    Ok(direct.max(group_role))
 }
 
 /// 要求请求者是空间成员，否则返回 404。
@@ -47,8 +68,9 @@ pub async fn require_role(
     minimum: SpaceRole,
 ) -> AppResult<space_member::Model> {
     let member = require_member(db, space_id, user_id).await?;
-    let role = SpaceRole::parse(&member.role)
-        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("数据库中存在非法空间角色")))?;
+    let role = role_of(db, space_id, user_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("空间不存在".to_owned()))?;
     if role < minimum {
         return Err(AppError::Forbidden(
             "当前角色没有执行该操作的权限".to_owned(),

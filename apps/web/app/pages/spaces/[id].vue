@@ -3,7 +3,15 @@
   import { documentApi, spaceApi, usersApi } from '@infrastructure/http/api';
   import { fileTitle, fileToMarkdown } from '~/utils/importDocument';
   import JSZip from 'jszip';
-  import type { AuditLog, DocumentMeta, Space, SpaceMember, UserBrief } from '~/types/api';
+  import type {
+    AuditLog,
+    DocumentMeta,
+    GroupPermission,
+    Space,
+    SpaceGroup,
+    SpaceMember,
+    UserBrief,
+  } from '~/types/api';
   definePageMeta({ layout: 'app' });
 
   const route = useRoute();
@@ -23,7 +31,7 @@
   const searchTerm = ref('');
   const searchResults = ref<UserBrief[]>([]);
   const selectedUser = ref<UserBrief | null>(null);
-  const inviteRole = ref('EDITOR');
+  const inviteRole = ref<GroupPermission>('WRITE');
   const inviting = ref(false);
   const shareUrl = ref('');
   const contextMenu = ref<{ x: number; y: number } | null>(null);
@@ -37,6 +45,11 @@
   const draggedId = ref<string | null>(null);
   const importing = ref(false);
   const importInput = ref<HTMLInputElement | null>(null);
+  const groups = ref<SpaceGroup[]>([]);
+  const groupName = ref('');
+  const groupPermission = ref<GroupPermission>('READ');
+  const groupBusy = ref(false);
+  const groupChoices = ref<Record<string, string>>({});
 
   interface TreeItem {
     doc: DocumentMeta;
@@ -74,11 +87,12 @@
     loading.value = true;
     error.value = '';
     try {
-      const [spaceResult, docResult, memberResult, trashResult] = await Promise.all([
+      const [spaceResult, docResult, memberResult, trashResult, groupResult] = await Promise.all([
         spaceApi.get(spaceId.value),
         spaceApi.documents(spaceId.value, 1, 100),
         spaceApi.members(spaceId.value, 1, 100),
         spaceApi.trash(spaceId.value, 1, 50),
+        spaceApi.groups(spaceId.value),
       ]);
       space.value = spaceResult;
       nameDraft.value = spaceResult.name;
@@ -86,6 +100,7 @@
       documents.value = docResult.items;
       members.value = memberResult.items;
       trash.value = trashResult.items;
+      groups.value = groupResult;
       if (spaceResult.my_role === 'OWNER' || spaceResult.my_role === 'ADMIN') {
         try {
           auditLogs.value = (await spaceApi.audit(spaceId.value)).items;
@@ -184,7 +199,7 @@
     try {
       await spaceApi.addMember(spaceId.value, {
         user_id: selectedUser.value.id,
-        role: inviteRole.value,
+        role: permissionToRole(inviteRole.value),
       });
       searchTerm.value = '';
       searchResults.value = [];
@@ -197,13 +212,76 @@
     }
   }
 
-  async function changeRole(member: SpaceMember, role: string) {
+  async function changeRole(member: SpaceMember, permission: string) {
     if (!canManage.value || member.role === 'OWNER') return;
     try {
-      await spaceApi.updateMember(spaceId.value, member.user.id, role);
+      await spaceApi.updateMember(spaceId.value, member.user.id, permissionToRole(permission));
       await load();
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '修改角色失败';
+    }
+  }
+
+  function availableMembers(group: SpaceGroup) {
+    return members.value.filter(
+      (member) => !group.members.some((entry) => entry.user.id === member.user.id)
+    );
+  }
+
+  async function createGroup() {
+    if (!groupName.value.trim()) return;
+    groupBusy.value = true;
+    try {
+      await spaceApi.createGroup(spaceId.value, {
+        name: groupName.value.trim(),
+        permission: groupPermission.value,
+      });
+      groupName.value = '';
+      await load();
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '创建权限组失败';
+    } finally {
+      groupBusy.value = false;
+    }
+  }
+
+  async function updateGroupPermission(group: SpaceGroup, permission: GroupPermission) {
+    try {
+      await spaceApi.updateGroup(spaceId.value, group.id, { permission });
+      await load();
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '修改权限组失败';
+    }
+  }
+
+  async function deleteGroup(group: SpaceGroup) {
+    if (!window.confirm(`删除权限组「${group.name}」？`)) return;
+    try {
+      await spaceApi.deleteGroup(spaceId.value, group.id);
+      await load();
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '删除权限组失败';
+    }
+  }
+
+  async function addGroupMember(group: SpaceGroup) {
+    const userId = groupChoices.value[group.id];
+    if (!userId) return;
+    try {
+      await spaceApi.addGroupMember(spaceId.value, group.id, userId);
+      groupChoices.value[group.id] = '';
+      await load();
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '添加组成员失败';
+    }
+  }
+
+  async function removeGroupMember(group: SpaceGroup, userId: string) {
+    try {
+      await spaceApi.removeGroupMember(spaceId.value, group.id, userId);
+      await load();
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '移除组成员失败';
     }
   }
 
@@ -539,14 +617,18 @@
               <select
                 v-if="canManage && member.role !== 'OWNER'"
                 class="role-select"
-                :value="member.role"
+                :value="roleToPermission(member.role)"
                 @change="changeRole(member, ($event.target as HTMLSelectElement).value)"
               >
-                <option value="ADMIN">ADMIN</option>
-                <option value="EDITOR">EDITOR</option>
-                <option value="VIEWER">VIEWER</option>
+                <option
+                  v-for="option in permissionOptions"
+                  :key="option.value"
+                  :value="option.value"
+                >
+                  {{ option.label }}
+                </option>
               </select>
-              <span v-else class="badge badge-ink">{{ member.role }}</span>
+              <span v-else class="badge badge-ink">{{ roleLabel(member.role) }}</span>
               <button
                 v-if="canManage && member.role !== 'OWNER'"
                 class="icon-btn danger"
@@ -583,9 +665,13 @@
             <p v-if="selectedUser" class="selected">已选择：{{ selectedUser.name }}</p>
             <div class="invite-row">
               <select v-model="inviteRole" class="select">
-                <option value="EDITOR">EDITOR</option>
-                <option value="VIEWER">VIEWER</option>
-                <option value="ADMIN">ADMIN</option>
+                <option
+                  v-for="option in permissionOptions"
+                  :key="option.value"
+                  :value="option.value"
+                >
+                  {{ option.label }}
+                </option>
               </select>
               <button class="btn btn-primary" type="submit" :disabled="!selectedUser || inviting">
                 {{ inviting ? '添加中…' : '添加成员' }}
@@ -593,6 +679,105 @@
             </div>
           </form>
         </section>
+
+        <details class="panel disclosure group-panel" open>
+          <summary>
+            <span>权限组</span>
+            <span class="summary-note">{{ groups.length }} 个</span>
+          </summary>
+          <div class="panel-body">
+            <p class="panel-intro">
+              把成员加入权限组，按组授予「只读 / 读写 / 管理」。最终权限取直接角色与组权限的较高者。
+            </p>
+            <div v-for="group in groups" :key="group.id" class="group-card">
+              <div class="group-head">
+                <strong>{{ group.name }}</strong>
+                <select
+                  v-if="canManage"
+                  class="group-permission-select"
+                  :value="group.permission"
+                  @change="
+                    updateGroupPermission(
+                      group,
+                      ($event.target as HTMLSelectElement).value as GroupPermission
+                    )
+                  "
+                >
+                  <option
+                    v-for="option in permissionOptions"
+                    :key="option.value"
+                    :value="option.value"
+                  >
+                    {{ option.label }}
+                  </option>
+                </select>
+                <span v-else class="badge badge-ink">{{ permissionLabel(group.permission) }}</span>
+                <button
+                  v-if="canManage"
+                  class="icon-btn danger"
+                  type="button"
+                  title="删除权限组"
+                  @click="deleteGroup(group)"
+                >
+                  ×
+                </button>
+              </div>
+              <div class="group-members">
+                <span v-for="entry in group.members" :key="entry.user.id" class="group-member">
+                  {{ entry.user.name }}
+                  <button
+                    v-if="canManage"
+                    type="button"
+                    title="移出权限组"
+                    @click="removeGroupMember(group, entry.user.id)"
+                  >
+                    ×
+                  </button>
+                </span>
+                <span v-if="group.members.length === 0" class="group-empty">暂无成员</span>
+              </div>
+              <form v-if="canManage" class="group-add" @submit.prevent="addGroupMember(group)">
+                <select v-model="groupChoices[group.id]" class="select">
+                  <option value="">选择空间成员</option>
+                  <option
+                    v-for="member in availableMembers(group)"
+                    :key="member.user.id"
+                    :value="member.user.id"
+                  >
+                    {{ member.user.name }}
+                  </option>
+                </select>
+                <button
+                  class="btn btn-secondary btn-sm"
+                  type="submit"
+                  :disabled="!groupChoices[group.id]"
+                >
+                  加入
+                </button>
+              </form>
+            </div>
+            <p v-if="groups.length === 0" class="muted small">还没有权限组。</p>
+            <form v-if="canManage" class="group-create" @submit.prevent="createGroup">
+              <input v-model="groupName" class="input" maxlength="64" placeholder="新权限组名称" />
+              <select v-model="groupPermission" class="select">
+                <option
+                  v-for="option in permissionOptions"
+                  :key="option.value"
+                  :value="option.value"
+                >
+                  {{ option.label }}
+                </option>
+              </select>
+              <button
+                class="btn btn-primary btn-sm"
+                type="submit"
+                :disabled="groupBusy || !groupName.trim()"
+              >
+                新建
+              </button>
+            </form>
+          </div>
+        </details>
 
         <details v-if="space" id="public" class="panel disclosure public-panel" open>
           <summary>
@@ -663,15 +848,15 @@
                 <div><strong>拥有者</strong><small>管理成员、修改空间、删除空间</small></div>
               </div>
               <div class="role-row">
-                <span class="role-chip admin">ADMIN</span>
+                <span class="role-chip admin">MANAGE</span>
                 <div><strong>管理员</strong><small>管理成员、编辑全部文档</small></div>
               </div>
               <div class="role-row">
-                <span class="role-chip editor">EDITOR</span>
+                <span class="role-chip editor">WRITE</span>
                 <div><strong>编辑者</strong><small>创建、编辑和删除文档</small></div>
               </div>
               <div class="role-row">
-                <span class="role-chip viewer">VIEWER</span>
+                <span class="role-chip viewer">READ</span>
                 <div><strong>只读者</strong><small>只能查看空间内文档</small></div>
               </div>
             </div>

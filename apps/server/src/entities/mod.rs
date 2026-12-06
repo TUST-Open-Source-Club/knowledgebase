@@ -15,6 +15,8 @@ pub mod refresh_token;
 pub mod share_link;
 pub mod site_settings;
 pub mod space;
+pub mod space_group;
+pub mod space_group_member;
 pub mod space_member;
 pub mod user;
 
@@ -28,5 +30,7 @@ pub use refresh_token::Entity as RefreshToken;
 pub use share_link::Entity as ShareLink;
 pub use site_settings::Entity as SiteSettings;
 pub use space::Entity as Space;
+pub use space_group::Entity as SpaceGroup;
+pub use space_group_member::Entity as SpaceGroupMember;
 pub use space_member::Entity as SpaceMember;
 pub use user::Entity as User;

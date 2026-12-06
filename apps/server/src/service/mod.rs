@@ -7,6 +7,7 @@ pub mod audit;
 pub mod auth;
 pub mod comments;
 pub mod documents;
+pub mod groups;
 pub mod maintenance;
 pub mod media;
 pub mod permissions;

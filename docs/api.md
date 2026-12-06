@@ -124,6 +124,12 @@
 |PATCH|`/api/v1/spaces/{id}`|OWNER|body `{ name?, description? }`|`Space`|
 |DELETE|`/api/v1/spaces/{id}`|OWNER|path `id`|`204`（空间内文档一并删除，需前端二次确认）|
 |PUT|`/api/v1/spaces/{id}/public`|OWNER|body `{ public, slug? }`|`SpacePublic`（公开知识库开关与干净地址）|
+|GET|`/api/v1/spaces/{id}/groups`|空间成员|\-|`SpaceGroup[]`|
+|POST|`/api/v1/spaces/{id}/groups`|ADMIN 及以上|body `{ name, permission }`|`SpaceGroup`（permission: READ/WRITE/MANAGE）|
+|PATCH|`/api/v1/spaces/{id}/groups/{gid}`|ADMIN 及以上|body `{ name?, permission? }`|`SpaceGroup`|
+|DELETE|`/api/v1/spaces/{id}/groups/{gid}`|ADMIN 及以上|\-|`204`|
+|POST|`/api/v1/spaces/{id}/groups/{gid}/members`|ADMIN 及以上|body `{ user_id }`（必须是空间成员）|`SpaceGroup`|
+|DELETE|`/api/v1/spaces/{id}/groups/{gid}/members/{user_id}`|ADMIN 及以上|\-|`SpaceGroup`|
 |GET|`/api/v1/spaces/{id}/members`|空间成员|query `page`、`page_size`|PageResult of `SpaceMember`|
 |POST|`/api/v1/spaces/{id}/members`|OWNER/ADMIN|body `{ user_id, role }`|`SpaceMember`|
 |PATCH|`/api/v1/spaces/{id}/members/{userId}`|OWNER/ADMIN|body `{ role }`|`SpaceMember`（OWNER 角色不可被修改）|
@@ -444,6 +450,8 @@ interface AuditLog {
 |---|---|---|---|---|
 |GET|`/api/v1/site`|公开|\-|`SiteSettings`|
 |PATCH|`/api/v1/site`|站点管理员|`UpdateSiteSettingsInput`|`SiteSettings`|
+
+权限组权限映射：`READ -> VIEWER`、`WRITE -> EDITOR`、`MANAGE -> ADMIN`；最终空间角色取直接成员角色与所有组权限的较高者。界面统一显示为「只读 / 读写 / 管理」。
 
 `SpacePublic`：`is_public`、`slug`、`url`。公开地址形如 `/p/{slug}`，不需要登录即可访问；关闭后立即失效。
 
