@@ -1209,19 +1209,22 @@
   }
 
   .public-panel,
-  .permission-panel {
+  .permission-panel,
+  .group-panel {
     padding: 0;
     overflow: hidden;
   }
 
   .public-panel summary,
-  .permission-panel summary {
+  .permission-panel summary,
+  .group-panel summary {
     padding: 1rem 1.1rem;
     border-bottom: 1px solid #f3f1ec;
   }
 
   .public-panel summary > span:first-child,
-  .permission-panel summary > span:first-child {
+  .permission-panel summary > span:first-child,
+  .group-panel summary > span:first-child {
     color: var(--ink);
     font-size: 0.86rem;
     font-weight: 700;
