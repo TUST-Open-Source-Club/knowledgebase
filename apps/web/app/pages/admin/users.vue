@@ -104,6 +104,17 @@
     }
   }
 
+  async function disableUserTotp(user: AdminUser) {
+    if (!window.confirm(`关闭「${user.name}」的两步验证？对方会被强制重新登录。`)) return;
+    try {
+      await adminApi.disableTotp(user.id);
+      message.value = `已关闭 ${user.name} 的两步验证`;
+      await load();
+    } catch (cause) {
+      error.value = cause instanceof ApiError ? cause.message : '关闭两步验证失败';
+    }
+  }
+
   async function importAccounts() {
     if (!importFile.value) return;
     importing.value = true;
@@ -286,6 +297,14 @@
             <td class="actions">
               <button class="btn btn-ghost btn-sm" type="button" @click="resetPassword(user)">
                 重置密码
+              </button>
+              <button
+                v-if="user.totp_enabled"
+                class="btn btn-ghost btn-sm"
+                type="button"
+                @click="disableUserTotp(user)"
+              >
+                关闭 2FA
               </button>
               <button
                 class="btn btn-ghost btn-sm"

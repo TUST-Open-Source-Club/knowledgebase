@@ -106,8 +106,9 @@ async fn change_password(
 async fn totp_setup(
     State(state): State<AppState>,
     user: CurrentUser,
+    Json(input): Json<crate::dto::TotpSetupInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let (secret, otpauth_url) = service::auth::totp_setup(&state, user.id).await?;
+    let (secret, otpauth_url) = service::auth::totp_setup(&state, user.id, input.secret).await?;
     Ok(Json(
         json!({ "secret": secret, "otpauth_url": otpauth_url }),
     ))

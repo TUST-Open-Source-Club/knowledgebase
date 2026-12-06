@@ -71,7 +71,7 @@
 |POST|`/api/v1/auth/logout`|登录|\-|`204`|
 |GET|`/api/v1/auth/me`|登录|\-|`User`|
 |POST|`/api/v1/auth/password`|登录|`{ old_password, new_password }`|`204`，其他端 Token 全部失效|
-|POST|`/api/v1/auth/totp/setup`|登录|\-|`{ secret, otpauth_url }`|
+|POST|`/api/v1/auth/totp/setup`|登录|body `{ secret? }`（粘贴已有 Base32 密钥；留空生成）|`{ secret, otpauth_url }`|
 |POST|`/api/v1/auth/totp/enable`|登录|`{ code }`|`204`|
 |POST|`/api/v1/auth/totp/disable`|登录|`{ code }`|`204`|
 
@@ -457,6 +457,7 @@ interface AuditLog {
 |POST|`/api/v1/admin/users`|站点管理员|`{ email, name, password?, is_site_admin? }`|`{ user: AdminUser, temporary_password? }`|
 |PATCH|`/api/v1/admin/users/{id}`|站点管理员|`{ name?, is_disabled?, is_site_admin? }`|`AdminUser`|
 |POST|`/api/v1/admin/users/{id}/reset-password`|站点管理员|\-|`{ password }`（临时密码只返回一次）|
+|POST|`/api/v1/admin/users/{id}/totp/disable`|站点管理员|\-|`AdminUser`（强制关闭该账号两步验证并使其重新登录）|
 |POST|`/api/v1/admin/users/import`|站点管理员|multipart `file`（.xlsx / .xls）|`{ created, skipped, errors, temporary_passwords }`|
 
 `AdminUser`：`id`、`email`、`name`、`avatar_url`、`totp_enabled`、`is_disabled`、`is_site_admin`、`created_at`。

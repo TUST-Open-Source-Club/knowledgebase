@@ -37,8 +37,11 @@ export const authApi = {
   me: () => apiFetch<User>('/auth/me'),
   changePassword: (input: { old_password: string; new_password: string }) =>
     apiFetch<undefined>('/auth/password', { method: 'POST', body: input }),
-  totpSetup: () =>
-    apiFetch<{ secret: string; otpauth_url: string }>('/auth/totp/setup', { method: 'POST' }),
+  totpSetup: (secret?: string) =>
+    apiFetch<{ secret: string; otpauth_url: string }>('/auth/totp/setup', {
+      method: 'POST',
+      body: secret ? { secret } : {},
+    }),
   totpEnable: (code: string) =>
     apiFetch<undefined>('/auth/totp/enable', { method: 'POST', body: { code } }),
   totpDisable: (code: string) =>
@@ -178,6 +181,8 @@ export const adminApi = {
     apiFetch<AdminUser>(`/admin/users/${id}`, { method: 'PATCH', body: input }),
   resetPassword: (id: string) =>
     apiFetch<{ password: string }>(`/admin/users/${id}/reset-password`, { method: 'POST' }),
+  disableTotp: (id: string) =>
+    apiFetch<AdminUser>(`/admin/users/${id}/totp/disable`, { method: 'POST' }),
   importExcel: (file: File) => {
     const form = new FormData();
     form.append('file', file);

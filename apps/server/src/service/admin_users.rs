@@ -128,6 +128,39 @@ pub async fn update(
     Ok(AdminUserDto::from(&updated))
 }
 
+/// 站点管理员强制关闭某个账号的两步验证，并让该账号重新登录。
+pub async fn disable_totp(
+    state: &AppState,
+    actor_id: i64,
+    target_id: i64,
+) -> AppResult<AdminUserDto> {
+    site::ensure_site_admin(state, actor_id).await?;
+    let target = user::Entity::find_by_id(target_id)
+        .one(state.db())
+        .await?
+        .ok_or_else(|| AppError::NotFound("用户不存在".to_owned()))?;
+    let now = Utc::now().fixed_offset();
+    let new_version = target.token_version + 1;
+    let txn = state.db().begin().await?;
+    let mut active: user::ActiveModel = target.into();
+    active.totp_secret = Set(None);
+    active.totp_enabled = Set(false);
+    active.token_version = Set(new_version);
+    active.updated_at = Set(now);
+    let updated = active.update(&txn).await?;
+    refresh_token::Entity::update_many()
+        .col_expr(
+            refresh_token::Column::RevokedAt,
+            sea_orm::sea_query::Expr::value(now),
+        )
+        .filter(refresh_token::Column::UserId.eq(target_id))
+        .filter(refresh_token::Column::RevokedAt.is_null())
+        .exec(&txn)
+        .await?;
+    txn.commit().await?;
+    Ok(AdminUserDto::from(&updated))
+}
+
 /// 重置密码：生成临时密码、递增 token_version 并吊销全部刷新令牌。
 pub async fn reset_password(
     state: &AppState,

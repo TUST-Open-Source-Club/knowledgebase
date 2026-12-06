@@ -22,7 +22,7 @@ use crate::error::{AppError, AppResult};
 type HmacSha1 = Hmac<Sha1>;
 
 /// TOTP 允许的时间窗（当前时间片前后各 1 个，容忍客户端时钟偏差）。
-const TOTP_WINDOW: i64 = 1;
+const TOTP_WINDOW: i64 = 2;
 
 /// 使用 argon2 生成密码散列。
 pub fn hash_password(password: &str) -> AppResult<String> {
@@ -75,13 +75,30 @@ pub fn totp_url(secret: &str, account: &str) -> String {
     )
 }
 
-/// 校验 TOTP 验证码（允许前后各一个时间片）。
+/// 规范化用户粘贴的 TOTP 密钥：去掉空格 / 连字符并转大写。
+pub fn normalize_totp_secret(value: &str) -> Option<String> {
+    let normalized: String = value
+        .chars()
+        .filter(|ch| !ch.is_whitespace() && *ch != '-')
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if normalized.len() < 16 {
+        return None;
+    }
+    base32::decode(Alphabet::Rfc4648 { padding: false }, &normalized)?;
+    Some(normalized)
+}
+
+/// 校验 TOTP 验证码（允许前后各两个时间片，容忍设备时钟偏差）。
 pub fn verify_totp(secret: &str, code: &str) -> bool {
-    let code = code.trim();
-    if code.len() != 6 || !code.chars().all(|ch| ch.is_ascii_digit()) {
+    let code: String = code.chars().filter(char::is_ascii_digit).collect();
+    if code.len() != 6 {
         return false;
     }
-    let Some(key) = base32::decode(Alphabet::Rfc4648 { padding: false }, secret) else {
+    let Some(secret) = normalize_totp_secret(secret) else {
+        return false;
+    };
+    let Some(key) = base32::decode(Alphabet::Rfc4648 { padding: false }, &secret) else {
         return false;
     };
     let counter = current_totp_counter();

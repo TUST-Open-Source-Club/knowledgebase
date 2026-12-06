@@ -471,7 +471,7 @@ async fn totp_login_challenge_flow() {
         Method::POST,
         "/api/v1/auth/totp/setup",
         Some(&token),
-        None,
+        Some(json!({})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{setup}");
@@ -1365,4 +1365,101 @@ async fn public_space_slug_can_be_toggled() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn totp_accepts_pasted_secret_and_admin_can_disable() {
+    use base32::Alphabet;
+    use hmac::{Hmac, Mac};
+    use sha1::Sha1;
+
+    fn code_for(secret: &str) -> String {
+        let key = base32::decode(Alphabet::Rfc4648 { padding: false }, secret).unwrap();
+        let counter = chrono::Utc::now().timestamp() / 30;
+        let mut mac = <Hmac<Sha1> as Mac>::new_from_slice(&key).unwrap();
+        mac.update(&counter.to_be_bytes());
+        let digest = mac.finalize().into_bytes();
+        let offset = (digest[19] & 0x0f) as usize;
+        let binary = ((digest[offset] & 0x7f) as u32) << 24
+            | (digest[offset + 1] as u32) << 16
+            | (digest[offset + 2] as u32) << 8
+            | digest[offset + 3] as u32;
+        format!("{:06}", binary % 1_000_000)
+    }
+
+    let app = build_router(test_state().await);
+    let (admin_token, _) = register(&app, "totp-admin@example.com").await;
+    let (status, user) = send(
+        &app,
+        Method::POST,
+        "/api/v1/admin/users",
+        Some(&admin_token),
+        Some(json!({
+            "email": "totp-user@example.com",
+            "name": "TOTP 用户",
+            "password": "Passw0rd!"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{user}");
+    let user_id = user["user"]["id"].as_str().unwrap().to_owned();
+    let (_, auth) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "totp-user@example.com", "password": "Passw0rd!" })),
+    )
+    .await;
+    let user_token = auth["access_token"].as_str().unwrap().to_owned();
+
+    // 粘贴带空格的小写密钥也应被规范化。
+    let secret = "JBSWY3DPEHPK3PXP".to_lowercase();
+    let spaced = format!(
+        "{} {} {} {}",
+        &secret[0..4],
+        &secret[4..8],
+        &secret[8..12],
+        &secret[12..16]
+    );
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/totp/setup",
+        Some(&user_token),
+        Some(json!({ "secret": spaced })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/totp/enable",
+        Some(&user_token),
+        Some(json!({ "code": code_for("JBSWY3DPEHPK3PXP") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // 管理员强制关闭 2FA 后，用户重新登录不再进入挑战。
+    let (status, disabled) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/admin/users/{user_id}/totp/disable"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{disabled}");
+    assert_eq!(disabled["totp_enabled"], false);
+    let (status, logged_in) = send(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "totp-user@example.com", "password": "Passw0rd!" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{logged_in}");
+    assert!(logged_in["access_token"].as_str().is_some());
 }

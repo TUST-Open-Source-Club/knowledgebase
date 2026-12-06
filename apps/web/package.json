@@ -61,7 +61,8 @@
     "mammoth": "^1.11.0",
     "turndown": "^7.2.0",
     "turndown-plugin-gfm": "^1.0.2",
-    "jszip": "^3.10.1"
+    "jszip": "^3.10.1",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.0.2",
@@ -78,6 +79,7 @@
     "vue-tsc": "^3.3.9",
     "@types/markdown-it": "^14.1.2",
     "@types/katex": "^0.16.7",
-    "@types/turndown": "^5.0.6"
+    "@types/turndown": "^5.0.6",
+    "@types/qrcode": "^1.5.5"
   }
 }

@@ -25,6 +25,7 @@ pub fn router() -> Router<AppState> {
         .route("/users/import", post(import_users))
         .route("/users/{id}", axum::routing::patch(update_user))
         .route("/users/{id}/reset-password", post(reset_password))
+        .route("/users/{id}/totp/disable", post(disable_totp))
         .layer(DefaultBodyLimit::max(12 * 1024 * 1024))
 }
 
@@ -56,6 +57,17 @@ async fn update_user(
     let target = ids::parse_id(&id, "id")?;
     Ok(Json(
         service::admin_users::update(&state, user.id, target, input).await?,
+    ))
+}
+
+async fn disable_totp(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<String>,
+) -> AppResult<Json<AdminUserDto>> {
+    let target = ids::parse_id(&id, "id")?;
+    Ok(Json(
+        service::admin_users::disable_totp(&state, user.id, target).await?,
     ))
 }
 

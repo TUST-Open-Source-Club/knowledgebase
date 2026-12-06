@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { ApiError } from '@infrastructure/http/client';
   import { authApi } from '@infrastructure/http/api';
+  import QRCode from 'qrcode';
   definePageMeta({ layout: 'app' });
 
   useHead({ title: '账号设置' });
@@ -16,6 +17,9 @@
   const totpSecret = ref('');
   const totpUrl = ref('');
   const totpCode = ref('');
+  const qrDataUrl = ref('');
+  const pastedSecret = ref('');
+  const copiedSecret = ref(false);
 
   function fill() {
     name.value = auth.user?.name ?? '';
@@ -54,16 +58,43 @@
     }
   }
 
-  async function setupTotp() {
+  async function setupTotp(secret?: string) {
     error.value = '';
     message.value = '';
+    copiedSecret.value = false;
     try {
-      const result = await authApi.totpSetup();
+      const result = await authApi.totpSetup(secret);
       totpSecret.value = result.secret;
       totpUrl.value = result.otpauth_url;
-      message.value = '已生成 TOTP 密钥，请在认证器中添加后输入验证码启用。';
+      qrDataUrl.value = await QRCode.toDataURL(result.otpauth_url, {
+        width: 220,
+        margin: 1,
+        errorCorrectionLevel: 'M',
+      });
+      message.value = secret
+        ? '已使用你粘贴的密钥，请扫码或手动输入后验证。'
+        : '已生成 TOTP 密钥，请扫码或手动输入后验证。';
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '生成 TOTP 密钥失败';
+    }
+  }
+
+  function usePastedSecret() {
+    if (!pastedSecret.value.trim()) {
+      error.value = '请先粘贴认证器密钥';
+      return;
+    }
+    void setupTotp(pastedSecret.value.trim());
+  }
+
+  async function copyTotpSecret() {
+    if (!totpSecret.value) return;
+    try {
+      await navigator.clipboard.writeText(totpSecret.value);
+      copiedSecret.value = true;
+      window.setTimeout(() => (copiedSecret.value = false), 1500);
+    } catch {
+      window.prompt('复制 TOTP 密钥', totpSecret.value);
     }
   }
 
@@ -87,6 +118,7 @@
       totpCode.value = '';
       totpSecret.value = '';
       totpUrl.value = '';
+      qrDataUrl.value = '';
       await auth.refreshMe();
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '解绑失败';
@@ -175,12 +207,37 @@
           </span>
         </div>
         <template v-if="!auth.user?.totp_enabled">
-          <button class="btn btn-secondary" type="button" @click="setupTotp">生成密钥</button>
+          <div class="totp-actions">
+            <button class="btn btn-secondary" type="button" @click="setupTotp()">生成新密钥</button>
+            <div class="paste-secret">
+              <input
+                v-model="pastedSecret"
+                class="input"
+                placeholder="或粘贴已有认证器密钥"
+                autocomplete="off"
+              />
+              <button class="btn btn-ghost" type="button" @click="usePastedSecret">
+                使用此密钥
+              </button>
+            </div>
+          </div>
           <div v-if="totpSecret" class="totp-box">
-            <p>
-              密钥：<code>{{ totpSecret }}</code>
-            </p>
-            <p class="totp-url">{{ totpUrl }}</p>
+            <div class="totp-setup">
+              <div class="totp-qr">
+                <img v-if="qrDataUrl" :src="qrDataUrl" alt="两步验证二维码" />
+                <span v-else>二维码生成中…</span>
+              </div>
+              <div class="totp-copy">
+                <p class="totp-label">扫描二维码，或手动输入密钥</p>
+                <p class="totp-secret-line">
+                  <code>{{ totpSecret }}</code>
+                  <button type="button" class="copy-secret" @click="copyTotpSecret">
+                    {{ copiedSecret ? '已复制' : '复制' }}
+                  </button>
+                </p>
+                <p class="totp-url">{{ totpUrl }}</p>
+              </div>
+            </div>
             <div class="inline-form">
               <input
                 v-model="totpCode"
@@ -238,13 +295,87 @@
     font-size: 0.74rem;
     line-height: 1.6;
   }
+  .totp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.7rem;
+  }
+  .paste-secret {
+    display: flex;
+    gap: 0.35rem;
+    flex: 1;
+    min-width: 16rem;
+  }
+  .paste-secret .input {
+    min-width: 0;
+  }
   .totp-box {
     display: grid;
-    gap: 0.6rem;
+    gap: 0.8rem;
     padding: 1rem;
     margin-top: 0.9rem;
     border-radius: var(--radius-md);
     background: #faf9f6;
+  }
+  .totp-setup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem;
+  }
+  .totp-qr {
+    display: grid;
+    width: 180px;
+    height: 180px;
+    flex: 0 0 180px;
+    place-items: center;
+    border: 1px solid #ece8e1;
+    border-radius: 10px;
+    background: #fff;
+    color: var(--muted-ink);
+    font-size: 0.7rem;
+  }
+  .totp-qr img {
+    width: 100%;
+    height: 100%;
+    border-radius: 9px;
+  }
+  .totp-copy {
+    display: grid;
+    flex: 1;
+    min-width: 13rem;
+    gap: 0.45rem;
+  }
+  .totp-label {
+    margin: 0;
+    color: var(--muted-ink);
+    font-size: 0.72rem;
+  }
+  .totp-secret-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    margin: 0;
+  }
+  .totp-secret-line code {
+    padding: 0.3rem 0.45rem;
+    border-radius: 5px;
+    background: #fff;
+    color: var(--ink-soft);
+    font-size: 0.7rem;
+    word-break: break-all;
+  }
+  .copy-secret {
+    padding: 0.2rem 0.4rem;
+    border: 1px solid #e7e3dc;
+    border-radius: 4px;
+    background: #fff;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.65rem;
+    cursor: pointer;
   }
   .totp-box p {
     margin: 0;

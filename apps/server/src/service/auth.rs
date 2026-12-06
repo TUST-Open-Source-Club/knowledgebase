@@ -19,7 +19,7 @@ use crate::ids;
 use crate::state::AppState;
 use crate::validation;
 
-const CHALLENGE_TTL_MINUTES: i64 = 5;
+const CHALLENGE_TTL_MINUTES: i64 = 10;
 
 /// 注册新用户并直接签发令牌。
 pub async fn register(
@@ -296,7 +296,11 @@ pub async fn change_password(
 }
 
 /// 开始绑定 TOTP：生成密钥但暂不启用。
-pub async fn totp_setup(state: &AppState, user_id: i64) -> AppResult<(String, String)> {
+pub async fn totp_setup(
+    state: &AppState,
+    user_id: i64,
+    pasted_secret: Option<String>,
+) -> AppResult<(String, String)> {
     let model = user::Entity::find_by_id(user_id)
         .one(state.db())
         .await?
@@ -307,7 +311,16 @@ pub async fn totp_setup(state: &AppState, user_id: i64) -> AppResult<(String, St
         ));
     }
 
-    let secret = crypto::generate_totp_secret();
+    let secret = match pasted_secret
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => crypto::normalize_totp_secret(value).ok_or_else(|| {
+            crate::validation::invalid("secret", "密钥格式不正确，应为 Base32 字符串")
+        })?,
+        None => crypto::generate_totp_secret(),
+    };
     let encrypted = crypto::encrypt_secret(&secret, &state.config.totp_key)?;
     let mut active: user::ActiveModel = model.clone().into();
     active.totp_secret = Set(Some(encrypted));

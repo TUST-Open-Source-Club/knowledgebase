@@ -409,6 +409,12 @@ pub struct TotpCodeInput {
     pub code: String,
 }
 
+/// TOTP 绑定输入：可粘贴已有密钥，留空则生成新密钥。
+#[derive(Debug, Default, Deserialize)]
+pub struct TotpSetupInput {
+    pub secret: Option<String>,
+}
+
 /// 个人资料更新输入。
 #[derive(Debug, Deserialize)]
 pub struct UpdateUserInput {
