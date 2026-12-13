@@ -1220,7 +1220,7 @@ async fn autosave_does_not_create_versions() {
     .await;
     let doc_id = doc["id"].as_str().unwrap().to_owned();
 
-    let (status, _) = send(
+    let (status, saved) = send(
         &app,
         Method::PUT,
         &format!("/api/v1/documents/{doc_id}/content"),
@@ -1229,6 +1229,7 @@ async fn autosave_does_not_create_versions() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["revision"], 1);
     let (_, versions) = send(
         &app,
         Method::GET,
@@ -1239,15 +1240,33 @@ async fn autosave_does_not_create_versions() {
     .await;
     assert_eq!(versions["total"], 0);
 
-    let (status, _) = send(
+    let (status, saved) = send(
         &app,
         Method::PUT,
         &format!("/api/v1/documents/{doc_id}/content"),
         Some(&token),
-        Some(json!({ "content": "manual", "create_version": true })),
+        Some(json!({ "content": "manual", "base_rev": 1, "create_version": true })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["revision"], 2);
+    let path = format!("/api/v1/documents/{doc_id}/content");
+    for method in [Method::POST, Method::PUT] {
+        let (status, conflict) = send(
+            &app,
+            method,
+            &path,
+            Some(&token),
+            Some(json!({ "content": "stale", "base_rev": 1 })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+        assert_eq!(conflict["error"]["code"], "CONFLICT");
+        assert_eq!(conflict["error"]["details"]["revision"], 2);
+    }
+    let (_, current) = send(&app, Method::GET, &path, Some(&token), None).await;
+    assert_eq!(current["content"], "manual");
+    assert_eq!(current["revision"], 2);
     let (_, versions) = send(
         &app,
         Method::GET,
@@ -1280,6 +1299,28 @@ async fn autosave_does_not_create_versions() {
     )
     .await;
     assert_eq!(versions["total"], 1);
+
+    let save = |method, text: &'static str| {
+        send(
+            &app,
+            method,
+            &path,
+            Some(&token),
+            Some(json!({ "content": text, "base_rev": 3 })),
+        )
+    };
+    let (first, second) = tokio::join!(save(Method::POST, "a"), save(Method::PUT, "b"));
+    let (winner, loser) = if first.0 == StatusCode::OK {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(winner.0, StatusCode::OK);
+    assert_eq!(winner.1["revision"], 4);
+    assert_eq!(loser.0, StatusCode::CONFLICT);
+    assert_eq!(loser.1["error"]["details"]["revision"], 4);
+    let (_, current) = send(&app, Method::GET, &path, Some(&token), None).await;
+    assert_eq!(current["content"], winner.1["content"]);
 }
 
 #[tokio::test]
@@ -1555,4 +1596,200 @@ async fn global_group_grants_posix_permissions_on_space() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn soft_deleted_document_save_returns_not_found() {
+    let app = build_router(test_state().await);
+    let (token, _) = register(&app, "soft-delete-save@example.com").await;
+    let (_, space) = send(
+        &app,
+        Method::POST,
+        "/api/v1/spaces",
+        Some(&token),
+        Some(json!({ "name": "软删保存空间" })),
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let (_, doc) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&token),
+        Some(json!({ "title": "待删除文档" })),
+    )
+    .await;
+    let doc_id = doc["id"].as_str().unwrap().to_owned();
+    let content_path = format!("/api/v1/documents/{doc_id}/content");
+    let doc_path = format!("/api/v1/documents/{doc_id}");
+
+    let (status, saved) = send(
+        &app,
+        Method::PUT,
+        &content_path,
+        Some(&token),
+        Some(json!({ "content": "initial" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["revision"], 1);
+
+    // 并发软删与保存时，保存要么先成功（200），要么因已删除返回 404，绝不能误报 409。
+    let ((put_status, put_body), (del_status, _)) = tokio::join!(
+        send(
+            &app,
+            Method::PUT,
+            &content_path,
+            Some(&token),
+            Some(json!({ "content": "racing", "base_rev": 1 })),
+        ),
+        send(&app, Method::DELETE, &doc_path, Some(&token), None),
+    );
+    assert_eq!(del_status, StatusCode::NO_CONTENT);
+    assert!(
+        put_status == StatusCode::OK || put_status == StatusCode::NOT_FOUND,
+        "并发软删保存应为 200 或 404，实际: {put_status} {put_body}"
+    );
+
+    // 已软删文档继续保存（PUT / POST / PATCH）均返回 404。
+    for method in [Method::PUT, Method::POST] {
+        let (status, body) = send(
+            &app,
+            method,
+            &content_path,
+            Some(&token),
+            Some(json!({ "content": "after-delete", "base_rev": 1 })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"]["code"], "NOT_FOUND");
+    }
+    let (status, body) = send(
+        &app,
+        Method::PATCH,
+        &content_path,
+        Some(&token),
+        Some(json!({
+            "base_rev": 1,
+            "ops": [{ "type": "insert", "pos": 0, "text": "x" }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"]["code"], "NOT_FOUND");
+}
+
+#[tokio::test]
+async fn concurrent_autosave_and_omitted_base_rev_are_atomic() {
+    let app = build_router(test_state().await);
+    let (token, _) = register(&app, "concurrent-auto@example.com").await;
+    let (_, space) = send(
+        &app,
+        Method::POST,
+        "/api/v1/spaces",
+        Some(&token),
+        Some(json!({ "name": "并发自动保存空间" })),
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let (_, doc) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{space_id}/documents"),
+        Some(&token),
+        Some(json!({ "title": "并发文档" })),
+    )
+    .await;
+    let doc_id = doc["id"].as_str().unwrap().to_owned();
+    let content_path = format!("/api/v1/documents/{doc_id}/content");
+    let versions_path = format!("/api/v1/documents/{doc_id}/versions");
+
+    let (status, saved) = send(
+        &app,
+        Method::PUT,
+        &content_path,
+        Some(&token),
+        Some(json!({ "content": "auto-init", "create_version": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["revision"], 1);
+
+    // 1. 携带 base_rev 的并发 create_version: false 保存：仅一个成功，另一个 409，且不生成版本快照。
+    let (first, second) = tokio::join!(
+        send(
+            &app,
+            Method::POST,
+            &content_path,
+            Some(&token),
+            Some(json!({ "content": "auto-a", "create_version": false, "base_rev": 1 })),
+        ),
+        send(
+            &app,
+            Method::PUT,
+            &content_path,
+            Some(&token),
+            Some(json!({ "content": "auto-b", "create_version": false, "base_rev": 1 })),
+        ),
+    );
+    let (winner, loser) = if first.0 == StatusCode::OK {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(winner.0, StatusCode::OK, "{winner:?}");
+    assert_eq!(winner.1["revision"], 2);
+    assert_eq!(loser.0, StatusCode::CONFLICT, "{loser:?}");
+    assert_eq!(loser.1["error"]["code"], "CONFLICT");
+    assert_eq!(loser.1["error"]["details"]["revision"], 2);
+    let (_, current) = send(&app, Method::GET, &content_path, Some(&token), None).await;
+    assert_eq!(current["content"], winner.1["content"]);
+    let (_, versions) = send(&app, Method::GET, &versions_path, Some(&token), None).await;
+    assert_eq!(versions["total"], 0);
+
+    // 2. 省略 base_rev 的并发 create_version: false 保存：原子递增 revision，不丢写且不生成版本。
+    let (third, fourth) = tokio::join!(
+        send(
+            &app,
+            Method::POST,
+            &content_path,
+            Some(&token),
+            Some(json!({ "content": "no-base-a", "create_version": false })),
+        ),
+        send(
+            &app,
+            Method::PUT,
+            &content_path,
+            Some(&token),
+            Some(json!({ "content": "no-base-b", "create_version": false })),
+        ),
+    );
+    match (third.0, fourth.0) {
+        (StatusCode::OK, StatusCode::CONFLICT) => {
+            assert_eq!(third.1["revision"], 3);
+            assert_eq!(fourth.1["error"]["details"]["revision"], 3);
+            let (_, current) = send(&app, Method::GET, &content_path, Some(&token), None).await;
+            assert_eq!(current["content"], third.1["content"]);
+            assert_eq!(current["revision"], 3);
+        }
+        (StatusCode::CONFLICT, StatusCode::OK) => {
+            assert_eq!(fourth.1["revision"], 3);
+            assert_eq!(third.1["error"]["details"]["revision"], 3);
+            let (_, current) = send(&app, Method::GET, &content_path, Some(&token), None).await;
+            assert_eq!(current["content"], fourth.1["content"]);
+            assert_eq!(current["revision"], 3);
+        }
+        (StatusCode::OK, StatusCode::OK) => {
+            let r3 = third.1["revision"].as_i64().unwrap();
+            let r4 = fourth.1["revision"].as_i64().unwrap();
+            assert_eq!((r3.min(r4), r3.max(r4)), (3, 4));
+            let latest = if r3 > r4 { &third.1 } else { &fourth.1 };
+            let (_, current) = send(&app, Method::GET, &content_path, Some(&token), None).await;
+            assert_eq!(current["content"], latest["content"]);
+            assert_eq!(current["revision"], 4);
+        }
+        other => panic!("省略 base_rev 的并发保存状态异常: {other:?} {third:?} {fourth:?}"),
+    }
+    let (_, versions) = send(&app, Method::GET, &versions_path, Some(&token), None).await;
+    assert_eq!(versions["total"], 0);
 }

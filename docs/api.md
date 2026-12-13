@@ -203,8 +203,8 @@
 |方法|路径|权限|请求/参数|响应|
 |---|---|---|---|---|
 |GET|`/api/v1/documents/{id}/content`|空间成员|path `id`|`DocumentContent`（全量 Markdown）|
-|POST|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ content, create_version? }`|`DocumentContent`（全量覆盖保存；兼容 WAF 对 PUT 的拦截）|
-|PUT|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ content, create_version? }`|`DocumentContent`（同 POST，保留兼容）|
+|POST|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ content, base_rev?, create_version? }`|`DocumentContent`（全量覆盖保存；兼容 WAF 对 PUT 的拦截）|
+|PUT|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ content, base_rev?, create_version? }`|`DocumentContent`（同 POST，保留兼容）|
 |PATCH|`/api/v1/documents/{id}/content`|EDITOR 及以上|body `{ base_rev, ops, create_version? }`|`{ revision }`（局部更新，乐观锁）|
 
 **DocumentContent**
@@ -220,6 +220,8 @@
 }
 
 ```
+
+POST / PUT 全量保存时，编辑器传入读取正文时的 `base_rev`。省略时兼容旧客户端，使用本次请求读取的版本。基线不匹配或并发更新失败时返回 **409 CONFLICT**，`error.details.revision` 为服务端最新版本，不写入正文或快照。
 
 **PATCH 语义**（乐观锁，多人编辑的降级方案）：
 
