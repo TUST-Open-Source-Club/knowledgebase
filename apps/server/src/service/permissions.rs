@@ -5,11 +5,65 @@
 //! - 已是成员但角色不足返回 `403 FORBIDDEN`；
 //! - 权限判定只在服务端执行。
 
+use std::collections::HashMap;
+
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
 use crate::dto::SpaceRole;
 use crate::entities::{document, space, space_group_grant, space_member, user, user_group_member};
 use crate::error::{AppError, AppResult};
+use crate::service::groups;
+
+/// 合并直接成员和全局用户组授权可访问的空间及最高角色。
+pub async fn accessible_space_roles(
+    db: &DatabaseConnection,
+    user_id: i64,
+) -> AppResult<HashMap<i64, SpaceRole>> {
+    let mut roles = HashMap::new();
+    let memberships = space_member::Entity::find()
+        .filter(space_member::Column::UserId.eq(user_id))
+        .all(db)
+        .await?;
+    for member in memberships {
+        if let Some(role) = SpaceRole::parse(&member.role) {
+            roles
+                .entry(member.space_id)
+                .and_modify(|current: &mut SpaceRole| *current = (*current).max(role))
+                .or_insert(role);
+        }
+    }
+
+    let memberships = user_group_member::Entity::find()
+        .filter(user_group_member::Column::UserId.eq(user_id))
+        .all(db)
+        .await?;
+    let group_ids: Vec<i64> = memberships.into_iter().map(|item| item.group_id).collect();
+    if !group_ids.is_empty() {
+        let grants = space_group_grant::Entity::find()
+            .filter(space_group_grant::Column::GroupId.is_in(group_ids))
+            .all(db)
+            .await?;
+        for grant in grants {
+            if let Some(role) = groups::permission_to_role(&grant.permission) {
+                roles
+                    .entry(grant.space_id)
+                    .and_modify(|current| *current = (*current).max(role))
+                    .or_insert(role);
+            }
+        }
+    }
+    Ok(roles)
+}
+
+/// 合并直接成员和全局用户组授权可访问的空间。
+pub async fn accessible_space_ids(db: &DatabaseConnection, user_id: i64) -> AppResult<Vec<i64>> {
+    let mut ids: Vec<i64> = accessible_space_roles(db, user_id)
+        .await?
+        .into_keys()
+        .collect();
+    ids.sort_unstable();
+    Ok(ids)
+}
 
 /// 读取用户在指定空间的角色；不是成员时返回 `None`。
 pub async fn role_of(
@@ -37,7 +91,7 @@ pub async fn role_of(
             .all(db)
             .await?
             .iter()
-            .filter_map(|grant| crate::service::groups::permission_to_role(&grant.permission))
+            .filter_map(|grant| groups::permission_to_role(&grant.permission))
             .max()
     };
     Ok(direct.max(group_role))

@@ -10,7 +10,7 @@ use crate::dto::{
     AddMemberInput, PageQuery, PageResult, SpaceDto, SpaceMemberDto, SpacePatchInput, SpaceRole,
     UpdateMemberInput,
 };
-use crate::entities::{document, space, space_group_grant, space_member, user, user_group_member};
+use crate::entities::{document, space, space_member, user};
 use crate::error::{AppError, AppResult};
 use crate::ids;
 use crate::service::{audit, permissions};
@@ -23,30 +23,12 @@ pub async fn list_spaces(
     user_id: i64,
     query: &PageQuery,
 ) -> AppResult<PageResult<SpaceDto>> {
-    let memberships = space_member::Entity::find()
-        .filter(space_member::Column::UserId.eq(user_id))
-        .all(state.db())
-        .await?;
-    let mut ids: Vec<i64> = memberships.iter().map(|member| member.space_id).collect();
-
-    let groups = user_group_member::Entity::find()
-        .filter(user_group_member::Column::UserId.eq(user_id))
-        .all(state.db())
-        .await?;
-    let group_ids: Vec<i64> = groups.into_iter().map(|group| group.group_id).collect();
-    if !group_ids.is_empty() {
-        let grants = space_group_grant::Entity::find()
-            .filter(space_group_grant::Column::GroupId.is_in(group_ids))
-            .all(state.db())
-            .await?;
-        ids.extend(grants.into_iter().map(|grant| grant.space_id));
-    }
-    ids.sort_unstable();
-    ids.dedup();
-    if ids.is_empty() {
+    let roles = permissions::accessible_space_roles(state.db(), user_id).await?;
+    if roles.is_empty() {
         return Ok(PageResult::new(0, query, Vec::new()));
     }
 
+    let ids: Vec<i64> = roles.keys().copied().collect();
     let spaces = space::Entity::find()
         .filter(space::Column::Id.is_in(ids))
         .order_by_desc(space::Column::UpdatedAt)
@@ -60,9 +42,7 @@ pub async fn list_spaces(
         .skip(offset)
         .take(query.page_size() as usize)
     {
-        let role = permissions::role_of(state.db(), space.id, user_id)
-            .await?
-            .unwrap_or(SpaceRole::Viewer);
+        let role = roles[&space.id];
         let doc_count = active_doc_count(state, space.id).await?;
         items.push(SpaceDto::from_model(
             &space,
