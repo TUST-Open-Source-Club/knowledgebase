@@ -90,6 +90,22 @@ async function refreshTokens(): Promise<boolean> {
   return refreshPromise;
 }
 
+function extractFieldMessages(details?: Record<string, unknown>): string {
+  const fields = details?.fields;
+  if (!Array.isArray(fields) || fields.length === 0) return '';
+  return fields
+    .map((item) =>
+      typeof item === 'object' &&
+      item !== null &&
+      'message' in item &&
+      typeof item.message === 'string'
+        ? item.message.trim()
+        : ''
+    )
+    .filter(Boolean)
+    .join('；');
+}
+
 async function parseError(response: Response): Promise<ApiError> {
   let code = 'INTERNAL';
   let message = `请求失败（${response.status}）`;
@@ -98,8 +114,8 @@ async function parseError(response: Response): Promise<ApiError> {
     const body = (await response.json()) as ApiErrorBody;
     if (body?.error) {
       code = body.error.code;
-      message = body.error.message;
       details = body.error.details;
+      message = extractFieldMessages(details) || body.error.message;
     }
   } catch {
     // 非 JSON 错误响应，保留默认文案。

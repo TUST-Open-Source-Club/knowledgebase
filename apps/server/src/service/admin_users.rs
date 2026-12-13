@@ -2,10 +2,12 @@
 //!
 //! 所有接口仅站点管理员可用；公开注册关闭后，账号只能通过本模块创建。
 
+use std::collections::HashSet;
 use std::io::Cursor;
 
 use calamine::{Data, DataType, Reader, open_workbook_auto_from_rs};
 use chrono::Utc;
+use futures_util::{StreamExt, TryStreamExt};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
     Set, TransactionTrait,
@@ -17,7 +19,7 @@ use crate::dto::{
     ImportErrorDto, ImportUsersResult, PageResult, ResetPasswordDto, TemporaryPasswordDto,
 };
 use crate::entities::{refresh_token, user};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, FieldError};
 use crate::ids;
 use crate::service::site;
 use crate::state::AppState;
@@ -173,7 +175,7 @@ pub async fn reset_password(
         .await?
         .ok_or_else(|| AppError::NotFound("用户不存在".to_owned()))?;
     let password = crypto::random_password();
-    let hash = crypto::hash_password(&password)?;
+    let hash = crypto::hash_password_async(password.clone()).await?;
     let now = Utc::now().fixed_offset();
     let new_version = target.token_version + 1;
     let txn = state.db().begin().await?;
@@ -195,6 +197,8 @@ pub async fn reset_password(
     Ok(ResetPasswordDto { password })
 }
 
+pub const MAX_IMPORT_USERS: usize = 100;
+
 /// 从 Excel 批量导入账号。
 ///
 /// 列顺序：`email | name | password(可选) | is_site_admin(可选)`；
@@ -212,69 +216,159 @@ pub async fn import_excel(
         return Err(validation::invalid("file", "Excel 文件不能超过 10MB"));
     }
 
-    let mut workbook = open_workbook_auto_from_rs(Cursor::new(bytes))
-        .map_err(|_| validation::invalid("file", "无法读取 Excel 文件"))?;
-    let range = workbook
-        .worksheet_range_at(0)
-        .ok_or_else(|| validation::invalid("file", "Excel 中没有工作表"))?
-        .map_err(|_| validation::invalid("file", "无法读取 Excel 工作表"))?;
+    let range = tokio::task::spawn_blocking(move || {
+        let mut workbook = open_workbook_auto_from_rs(Cursor::new(bytes))
+            .map_err(|_| validation::invalid("file", "无法读取 Excel 文件"))?;
+        workbook
+            .worksheet_range_at(0)
+            .ok_or_else(|| validation::invalid("file", "Excel 中没有工作表"))?
+            .map_err(|_| validation::invalid("file", "无法读取 Excel 工作表"))
+    })
+    .await
+    .map_err(|error| AppError::Internal(error.into()))??;
 
-    let mut created = 0_u32;
+    // 阶段 1：同步校验、批内邮箱去重，并用单次 IN 查询过滤已存在邮箱。
     let mut skipped = 0_u32;
     let mut errors = Vec::new();
-    let mut temporary_passwords = Vec::new();
-    let mut rows = range.rows().enumerate();
-    if let Some((_, first)) = rows.next()
-        && is_header(first)
-    {
-        // 跳过表头
-    }
-    for (index, row) in rows {
-        let email = cell(row, 0);
-        let name = cell(row, 1);
-        let password = cell(row, 2);
-        let site_admin = matches!(
-            cell(row, 3).to_lowercase().as_str(),
-            "1" | "true" | "yes" | "是"
-        );
-        if email.is_empty() && name.is_empty() {
-            continue;
+    let candidates = {
+        let first_row = range.start().map_or(1, |(row, _)| row + 1);
+        let mut rows = range
+            .rows()
+            .enumerate()
+            .filter(|(_, row)| !cell(row, 0).is_empty() || !cell(row, 1).is_empty())
+            .peekable();
+        if rows.peek().is_some_and(|(_, first)| is_header(first)) {
+            rows.next();
         }
-        if created >= 1000 {
-            errors.push(ImportErrorDto {
-                row: index as u32 + 1,
-                email,
-                message: "单次最多导入 1000 个账号".to_owned(),
-            });
-            break;
+        if rows.clone().nth(MAX_IMPORT_USERS).is_some() {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "file",
+                format!("单次最多导入 {MAX_IMPORT_USERS} 个账号，请拆分 Excel 分批导入"),
+            )]));
         }
-        let result = create_user(
-            state,
-            &email,
-            &name,
-            (!password.is_empty()).then_some(password.as_str()),
-            site_admin,
-        )
-        .await;
-        match result {
-            Ok(created_user) => {
-                created += 1;
-                if let Some(password) = created_user.temporary_password {
-                    temporary_passwords.push(TemporaryPasswordDto {
-                        email: created_user.user.email,
-                        password,
+
+        let mut seen_emails = HashSet::new();
+        let mut candidates = Vec::new();
+        for (order, (index, row)) in rows.enumerate() {
+            let row_number = first_row + index as u32;
+            let raw_email = cell(row, 0);
+            let name = cell(row, 1);
+            let password = cell(row, 2);
+            let is_site_admin = matches!(
+                cell(row, 3).to_lowercase().as_str(),
+                "1" | "true" | "yes" | "是"
+            );
+            let input = match validate_user_input(
+                &raw_email,
+                &name,
+                (!password.is_empty()).then_some(password.as_str()),
+            ) {
+                Ok(input) => input,
+                Err(error) => {
+                    skipped += 1;
+                    errors.push(ImportErrorDto {
+                        row: row_number,
+                        email: raw_email,
+                        message: format_import_error(&error),
                     });
+                    continue;
                 }
-            }
-            Err(error) => {
+            };
+            if !seen_emails.insert(input.email.clone()) {
                 skipped += 1;
                 errors.push(ImportErrorDto {
-                    row: index as u32 + 1,
-                    email,
-                    message: error.to_string(),
+                    row: row_number,
+                    email: raw_email,
+                    message: "Excel 中存在重复邮箱".to_owned(),
                 });
+                continue;
+            }
+            candidates.push(PendingImportUser {
+                order,
+                row: row_number,
+                raw_email,
+                input,
+                is_site_admin,
+            });
+        }
+        candidates
+    };
+
+    let to_create = if candidates.is_empty() {
+        Vec::new()
+    } else {
+        let candidate_emails: Vec<String> = candidates
+            .iter()
+            .map(|item| item.input.email.clone())
+            .collect();
+        let existing_emails: HashSet<String> = user::Entity::find()
+            .filter(user::Column::Email.is_in(candidate_emails))
+            .all(state.db())
+            .await?
+            .into_iter()
+            .map(|model| model.email)
+            .collect();
+        let mut to_create = Vec::with_capacity(candidates.len());
+        for item in candidates {
+            if existing_emails.contains(&item.input.email) {
+                skipped += 1;
+                errors.push(ImportErrorDto {
+                    row: item.row,
+                    email: item.raw_email,
+                    message: "该邮箱已存在".to_owned(),
+                });
+            } else {
+                to_create.push(item);
             }
         }
+        to_create
+    };
+    errors.sort_by_key(|item| item.row);
+
+    // 阶段 2：在事务外有界并发计算密码散列，并按原顺序整理。
+    let mut created = 0_u32;
+    let mut temporary_passwords = Vec::new();
+    if !to_create.is_empty() {
+        let concurrency = std::thread::available_parallelism()
+            .map_or(2, |n| n.get())
+            .clamp(1, 4);
+        let mut hashed: Vec<(PendingImportUser, String)> = futures_util::stream::iter(to_create)
+            .map(|item| async move {
+                let hash = crypto::hash_password_async(item.input.password.clone()).await?;
+                Ok::<_, AppError>((item, hash))
+            })
+            .buffer_unordered(concurrency)
+            .try_collect()
+            .await?;
+        hashed.sort_by_key(|(item, _)| item.order);
+
+        // 阶段 3：单个数据库事务内原子落库，避免部分写入导致临时密码丢失。
+        let now = Utc::now().fixed_offset();
+        let txn = state.db().begin().await?;
+        for (item, password_hash) in hashed {
+            let email = item.input.email;
+            user::ActiveModel {
+                id: Set(ids::next_id()),
+                email: Set(email.clone()),
+                password_hash: Set(password_hash),
+                name: Set(item.input.name),
+                avatar_url: Set(String::new()),
+                totp_secret: Set(None),
+                totp_enabled: Set(false),
+                is_disabled: Set(false),
+                token_version: Set(0),
+                is_site_admin: Set(item.is_site_admin),
+                created_at: Set(now),
+                updated_at: Set(now),
+            }
+            .insert(&txn)
+            .await?;
+            created += 1;
+            if let Some(password) = item.input.temporary_password {
+                temporary_passwords.push(TemporaryPasswordDto { email, password });
+            }
+        }
+        txn.commit().await?;
     }
 
     Ok(ImportUsersResult {
@@ -285,16 +379,29 @@ pub async fn import_excel(
     })
 }
 
-async fn create_user(
-    state: &AppState,
+struct ValidatedUserInput {
+    email: String,
+    name: String,
+    password: String,
+    temporary_password: Option<String>,
+}
+
+struct PendingImportUser {
+    order: usize,
+    row: u32,
+    raw_email: String,
+    input: ValidatedUserInput,
+    is_site_admin: bool,
+}
+
+fn validate_user_input(
     email: &str,
     name: &str,
     password: Option<&str>,
-    is_site_admin: bool,
-) -> AppResult<CreatedUserDto> {
+) -> AppResult<ValidatedUserInput> {
     let email = validation::email(email)?;
     let name = validation::name(name)?;
-    let (password, temporary) = match password {
+    let (password, temporary_password) = match password {
         Some(password) => {
             validation::password(password)?;
             (password.to_owned(), None)
@@ -304,8 +411,35 @@ async fn create_user(
             (password.clone(), Some(password))
         }
     };
+    Ok(ValidatedUserInput {
+        email,
+        name,
+        password,
+        temporary_password,
+    })
+}
+
+fn format_import_error(error: &AppError) -> String {
+    match error {
+        AppError::Validation(fields) if !fields.is_empty() => fields
+            .iter()
+            .map(|field| field.message.as_str())
+            .collect::<Vec<_>>()
+            .join("；"),
+        _ => error.to_string(),
+    }
+}
+
+async fn create_user(
+    state: &AppState,
+    email: &str,
+    name: &str,
+    password: Option<&str>,
+    is_site_admin: bool,
+) -> AppResult<CreatedUserDto> {
+    let input = validate_user_input(email, name, password)?;
     if user::Entity::find()
-        .filter(user::Column::Email.eq(&email))
+        .filter(user::Column::Email.eq(&input.email))
         .one(state.db())
         .await?
         .is_some()
@@ -315,9 +449,9 @@ async fn create_user(
     let now = Utc::now().fixed_offset();
     let model = user::ActiveModel {
         id: Set(ids::next_id()),
-        email: Set(email),
-        password_hash: Set(crypto::hash_password(&password)?),
-        name: Set(name),
+        email: Set(input.email),
+        password_hash: Set(crypto::hash_password_async(input.password).await?),
+        name: Set(input.name),
         avatar_url: Set(String::new()),
         totp_secret: Set(None),
         totp_enabled: Set(false),
@@ -331,7 +465,7 @@ async fn create_user(
     .await?;
     Ok(CreatedUserDto {
         user: AdminUserDto::from(&model),
-        temporary_password: temporary,
+        temporary_password: input.temporary_password,
     })
 }
 

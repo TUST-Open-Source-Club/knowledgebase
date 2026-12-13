@@ -33,6 +33,12 @@ pub fn hash_password(password: &str) -> AppResult<String> {
         .map_err(|error| AppError::Internal(anyhow::anyhow!("密码散列失败: {error}")))
 }
 
+pub async fn hash_password_async(password: String) -> AppResult<String> {
+    tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|error| AppError::Internal(error.into()))?
+}
+
 /// 校验明文密码与 argon2 散列。
 pub fn verify_password(password: &str, hash: &str) -> AppResult<bool> {
     let parsed = PasswordHash::new(hash)
@@ -40,6 +46,12 @@ pub fn verify_password(password: &str, hash: &str) -> AppResult<bool> {
     Ok(Argon2::default()
         .verify_password(password.as_bytes(), &parsed)
         .is_ok())
+}
+
+pub async fn verify_password_async(password: String, hash: String) -> AppResult<bool> {
+    tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+        .await
+        .map_err(|error| AppError::Internal(error.into()))?
 }
 
 /// 计算 SHA-256 十六进制摘要（刷新令牌入库前使用）。
