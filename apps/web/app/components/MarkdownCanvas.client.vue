@@ -287,6 +287,8 @@
     if (collabConnected.value || !props.collab || !props.docId || !ydoc || !provider) return;
     const editor = get();
     if (!editor) return;
+    // 协作初始化重序列化会触发 markdownUpdated，屏蔽本次同步以防止零编辑自动写回破坏原文保真。
+    syncing.value = true;
     try {
       editor.action((ctx) => {
         const service = ctx.get(collabServiceCtx);
@@ -297,6 +299,9 @@
           .connect();
       });
       collabConnected.value = true;
+      window.requestAnimationFrame(() => {
+        syncing.value = false;
+      });
       window.setTimeout(() => {
         const current = get();
         current?.action((ctx) => {
@@ -304,6 +309,7 @@
         });
       }, 0);
     } catch (cause) {
+      syncing.value = false;
       collabError.value = cause instanceof Error ? cause.message : '实时协作初始化失败';
     }
   }

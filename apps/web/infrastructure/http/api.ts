@@ -111,10 +111,10 @@ export const documentApi = {
   remove: (id: string) => apiFetch<undefined>(`/documents/${id}`, { method: 'DELETE' }),
   restore: (id: string) => apiFetch<DocumentMeta>(`/documents/${id}/restore`, { method: 'POST' }),
   content: (id: string) => apiFetch<DocumentContent>(`/documents/${id}/content`),
-  putContent: (id: string, content: string, createVersion = true) =>
+  putContent: (id: string, content: string, createVersion = true, baseRev?: number) =>
     apiFetch<DocumentContent>(`/documents/${id}/content`, {
       method: 'POST',
-      body: { content, create_version: createVersion },
+      body: { content, create_version: createVersion, base_rev: baseRev },
     }),
   patchContent: (
     id: string,

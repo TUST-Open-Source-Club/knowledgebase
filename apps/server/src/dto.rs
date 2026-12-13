@@ -553,6 +553,7 @@ pub struct PatchDocumentInput {
 /// 全量保存输入。
 #[derive(Debug, Deserialize)]
 pub struct PutContentInput {
+    pub base_rev: Option<i64>,
     pub content: String,
     /// 是否生成历史版本；自动保存 / 协作回写可设为 false。
     pub create_version: Option<bool>,

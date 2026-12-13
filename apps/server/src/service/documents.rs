@@ -221,20 +221,10 @@ pub async fn put_content(
         return Err(validation::invalid("content", "文档内容不能超过 10MB"));
     }
 
-    let now = Utc::now().fixed_offset();
-    let txn = state.db().begin().await?;
-    let new_revision = model.revision + 1;
-    let mut active: document::ActiveModel = model.into();
-    active.content = Set(input.content);
-    active.revision = Set(new_revision);
-    active.updated_by = Set(user_id);
-    active.updated_at = Set(now);
-    let updated = active.update(&txn).await?;
-    if input.create_version.unwrap_or(true) {
-        insert_version(&txn, &updated, user_id, None, now).await?;
+    if input.base_rev.is_some_and(|rev| rev != model.revision) {
+        return Err(conflict_revision(model.revision));
     }
-    txn.commit().await?;
-
+    let updated = save_content(state, user_id, model, input.content, input.create_version).await?;
     let updated_by = user_by_id(state, user_id).await?;
     Ok(DocumentContentDto::from_model(&updated, &updated_by))
 }
@@ -257,13 +247,29 @@ pub async fn patch_content(
         return Err(validation::invalid("ops", "文档内容不能超过 10MB"));
     }
 
+    let updated = save_content(state, user_id, model, new_content, input.create_version).await?;
+    Ok(RevisionResponse {
+        revision: updated.revision,
+    })
+}
+
+async fn save_content(
+    state: &AppState,
+    user_id: i64,
+    model: document::Model,
+    content: String,
+    create_version: Option<bool>,
+) -> AppResult<document::Model> {
+    let doc_id = model.id;
+    // 旧客户端省略基线时，也要防止覆盖权限检查后发生的并发写入。
+    let expected_rev = model.revision;
     let now = Utc::now().fixed_offset();
-    let new_revision = input.base_rev + 1;
+    let new_revision = expected_rev + 1;
     let txn = state.db().begin().await?;
     let updated = document::Entity::update_many()
         .col_expr(
             document::Column::Content,
-            sea_orm::sea_query::Expr::value(new_content),
+            sea_orm::sea_query::Expr::value(content),
         )
         .col_expr(
             document::Column::Revision,
@@ -278,26 +284,24 @@ pub async fn patch_content(
             sea_orm::sea_query::Expr::value(now),
         )
         .filter(document::Column::Id.eq(doc_id))
-        .filter(document::Column::Revision.eq(input.base_rev))
+        .filter(document::Column::Revision.eq(expected_rev))
         .filter(document::Column::DeletedAt.is_null())
         .exec(&txn)
         .await?;
 
     if updated.rows_affected == 0 {
-        let latest = permissions::find_active_document(&txn, doc_id).await?;
         txn.rollback().await?;
+        let latest = permissions::find_active_document(state.db(), doc_id).await?;
         return Err(conflict_revision(latest.revision));
     }
 
     let updated_model = permissions::find_active_document(&txn, doc_id).await?;
-    if input.create_version.unwrap_or(true) {
+    if create_version.unwrap_or(true) {
         insert_version(&txn, &updated_model, user_id, None, now).await?;
     }
     txn.commit().await?;
 
-    Ok(RevisionResponse {
-        revision: new_revision,
-    })
+    Ok(updated_model)
 }
 
 /// 回收站列表。

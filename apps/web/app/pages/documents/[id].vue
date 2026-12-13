@@ -2,35 +2,46 @@
   import { ApiError, apiOrigin } from '@infrastructure/http/client';
   import { commentApi, documentApi, mediaApi, spaceApi } from '@infrastructure/http/api';
   import type { Comment, DocumentContent, DocumentMeta, VersionMeta } from '~/types/api';
-  definePageMeta({ layout: 'app' });
+  import { useDocumentContent } from '~/composables/use-document-content';
 
-  const route = useRoute();
-  const docId = computed(() => String(route.params.id));
+  // 每篇文档独立持有编辑状态和草稿键，避免旧请求写回新页面。
+  definePageMeta({ layout: 'app', key: (route) => String(route.params.id) });
 
-  const meta = ref<DocumentMeta | null>(null);
+  const docId = String(useRoute().params.id);
+  const {
+    meta,
+    content,
+    dirty,
+    saving,
+    status,
+    error,
+    conflict,
+    loading,
+    contentLoaded,
+    versions,
+    versionPage,
+    versionPageSize,
+    versionTotal,
+    comments,
+    draftAvailable,
+    load,
+    onChange,
+    clearDraft,
+    restoreDraft,
+    saveNow,
+    rollbackVersion,
+    loadVersions,
+    loadComments,
+  } = useDocumentContent(docId);
   useHead(() => ({ title: meta.value?.title || '文档' }));
-  const content = ref('');
-  const savedContent = ref('');
-  const revision = ref(0);
-  const dirty = ref(false);
-  const saving = ref(false);
   const uploading = ref(false);
-  const status = ref('');
-  const error = ref('');
-  const conflict = ref<number | null>(null);
-  const loading = ref(true);
   const titleDraft = ref('');
   const spaceRole = ref('');
   const contextMenu = ref<{ x: number; y: number } | null>(null);
 
-  const versions = ref<VersionMeta[]>([]);
-  const versionPage = ref(1);
-  const versionPageSize = 10;
-  const versionTotal = ref(0);
   const versionPages = computed(() => Math.max(1, Math.ceil(versionTotal.value / versionPageSize)));
   const preview = ref<DocumentContent | null>(null);
   const diffText = ref('');
-  const comments = ref<Comment[]>([]);
   const commentBody = ref('');
   const commentError = ref('');
   const shareUrl = ref('');
@@ -38,185 +49,51 @@
   const auth = useAuthStore();
   const sidebarDocs = useState<DocumentMeta[]>('sidebar-docs', () => []);
   const sidebarSpaceId = useState<string>('sidebar-space-id', () => '');
-  const draftAvailable = ref(false);
-  const draftContent = ref('');
-  const draftKey = computed(() => `kb.draft.${docId.value}`);
-
   let autosaveTimer: ReturnType<typeof setInterval> | null = null;
 
-  function repairMarkdown(value: string) {
-    // 旧编辑器把表格/公式里的特殊字符转义后存入了正文，读取时还原，
-    // 让 Milkdown 的 GFM / remark-math 解析器重新识别。
-    if (!value.includes('\\|') && !value.includes('\\$') && !value.includes('<br')) return value;
-    const lines = value.split('\n');
-    const repaired: string[] = [];
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i] ?? '';
-      repaired.push(line);
-      if (!line.includes('\\|') || !/^\s*\\?\|.*\\?\|\s*$/.test(line)) continue;
-      if (line.includes('<br')) continue;
-      const nextIndex = lines.findIndex((candidate, index) => index > i && candidate.trim() !== '');
-      const next = nextIndex === -1 ? '' : (lines[nextIndex]?.trim() ?? '');
-      if (next.startsWith('|')) continue;
-      const columns = line.replace(/\\\|/g, '|').split('|').slice(1, -1).length;
-      if (columns > 0)
-        repaired.push(`| ${Array.from({ length: columns }, () => '---').join(' | ')} |`);
-    }
-    return repaired
-      .join('\n')
-      .replace(/\\\|/g, '|')
-      .replace(/\\\$/g, '$')
-      .replace(/\\_/g, '_')
-      .replace(/<br\s*\/?>/gi, '\n');
-  }
-
-  async function load() {
-    loading.value = true;
-    error.value = '';
+  async function openDocument(options?: { discardDraft?: boolean }) {
+    await load(options);
+    if (!meta.value) return;
+    titleDraft.value = meta.value.title;
+    const spaceId = meta.value.space_id;
+    sidebarSpaceId.value = spaceId;
     try {
-      const [metaResult, contentResult, versionResult, commentResult] = await Promise.all([
-        documentApi.get(docId.value),
-        documentApi.content(docId.value),
-        documentApi.versions(docId.value, 1, versionPageSize),
-        commentApi.list(docId.value),
+      const [docs, space] = await Promise.all([
+        spaceApi.documents(spaceId, 1, 200),
+        spaceApi.get(spaceId),
       ]);
-      meta.value = metaResult;
-      titleDraft.value = metaResult.title;
-      sidebarSpaceId.value = metaResult.space_id;
-      try {
-        const [docs, space] = await Promise.all([
-          spaceApi.documents(metaResult.space_id, 1, 200),
-          spaceApi.get(metaResult.space_id),
-        ]);
-        sidebarDocs.value = docs.items;
-        spaceRole.value = space.my_role;
-      } catch {
-        sidebarDocs.value = [];
-      }
-      content.value = repairMarkdown(contentResult.content);
-      savedContent.value = content.value;
-      revision.value = contentResult.revision;
-      versions.value = versionResult.items;
-      versionTotal.value = versionResult.total;
-      versionPage.value = 1;
-      comments.value = commentResult;
-      dirty.value = false;
-      const draft = readDraft();
-      if (draft && draft.content !== contentResult.content) {
-        draftAvailable.value = true;
-        draftContent.value = draft.content;
-        status.value = '发现本地草稿';
-      } else {
-        draftAvailable.value = false;
-        draftContent.value = '';
-      }
-    } catch (cause) {
-      error.value = cause instanceof ApiError ? cause.message : '加载文档失败';
-    } finally {
-      loading.value = false;
-    }
-  }
-
-  function onChange(value: string) {
-    content.value = value;
-    dirty.value = value !== savedContent.value;
-    status.value = dirty.value ? '有未保存修改' : '已保存';
-    writeDraft(value);
-  }
-
-  function readDraft(): { content: string } | null {
-    try {
-      const raw = window.localStorage.getItem(draftKey.value);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as { content?: string };
-      return typeof parsed.content === 'string' ? { content: parsed.content } : null;
+      if (!contentLoaded.value) return;
+      sidebarDocs.value = docs.items;
+      spaceRole.value = space.my_role;
     } catch {
-      return null;
-    }
-  }
-
-  function writeDraft(value: string): void {
-    try {
-      window.localStorage.setItem(
-        draftKey.value,
-        JSON.stringify({ content: value, at: Date.now() })
-      );
-    } catch {
-      // localStorage 不可用时忽略；服务端保存仍是主链路。
-    }
-  }
-
-  function clearDraft(): void {
-    try {
-      window.localStorage.removeItem(draftKey.value);
-    } catch {
-      // 忽略。
-    }
-    draftAvailable.value = false;
-    draftContent.value = '';
-  }
-
-  function restoreDraft(): void {
-    content.value = draftContent.value;
-    dirty.value = content.value !== savedContent.value;
-    status.value = '已恢复本地草稿';
-    draftAvailable.value = false;
-  }
-
-  async function saveNow(manual = true) {
-    if (saving.value || (!dirty.value && !manual)) return;
-    saving.value = true;
-    status.value = manual ? '保存中…' : '自动保存中…';
-    error.value = '';
-    try {
-      const result = await documentApi.putContent(docId.value, content.value, manual);
-      revision.value = result.revision;
-      savedContent.value = content.value;
-      dirty.value = false;
-      conflict.value = null;
-      clearDraft();
-      status.value = manual ? '已保存版本' : '已自动保存';
-      if (manual) await loadVersions(1);
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.code === 'CONFLICT') {
-        const latest = Number(cause.details?.revision ?? revision.value);
-        conflict.value = latest;
-        status.value = '保存冲突';
-        error.value = `文档已被他人修改（服务端 v${latest}）。请重新加载或先复制本地内容。`;
-      } else {
-        status.value = '保存失败';
-        error.value = cause instanceof ApiError ? cause.message : '保存失败，请稍后重试';
-      }
-    } finally {
-      saving.value = false;
+      if (contentLoaded.value) sidebarDocs.value = [];
     }
   }
 
   async function reload() {
     if (dirty.value && !window.confirm('重新加载会丢弃本地未保存内容，确定继续吗？')) return;
-    await load();
+    await openDocument({ discardDraft: true });
   }
 
   async function uploadMedia(event: Event, purpose: 'doc-image' | 'doc-file') {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
-    if (!file) return;
+    if (!file || !contentLoaded.value) return;
     uploading.value = true;
     error.value = '';
     try {
       const form = new FormData();
       form.append('purpose', purpose);
-      form.append('doc_id', docId.value);
+      form.append('doc_id', docId);
       form.append('file', file);
       const media = await mediaApi.upload(form);
+      if (!contentLoaded.value) return;
       const url = `${apiOrigin()}${media.url}`;
       const markdown =
         purpose === 'doc-image' && file.type.startsWith('image/')
           ? `\n\n![${file.name}](${url})\n`
           : `\n\n[${file.name}](${url})\n`;
-      content.value = `${content.value}${markdown}`;
-      dirty.value = true;
-      writeDraft(content.value);
+      onChange(`${content.value}${markdown}`);
       status.value = '媒体已上传，请保存';
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '上传失败';
@@ -230,7 +107,7 @@
     shareBusy.value = true;
     error.value = '';
     try {
-      const link = await documentApi.share(docId.value);
+      const link = await documentApi.share(docId);
       const url = `${window.location.origin}/share/d/${link.token}`;
       shareUrl.value = url;
       await navigator.clipboard?.writeText(url).catch(() => undefined);
@@ -245,7 +122,7 @@
   async function renameDocument() {
     if (!meta.value || !titleDraft.value.trim() || titleDraft.value === meta.value.title) return;
     try {
-      meta.value = await documentApi.update(docId.value, { title: titleDraft.value.trim() });
+      meta.value = await documentApi.update(docId, { title: titleDraft.value.trim() });
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '重命名失败';
     }
@@ -255,7 +132,7 @@
     const title = window.prompt('重命名文档', meta.value?.title ?? '');
     if (!title?.trim()) return;
     try {
-      meta.value = await documentApi.update(docId.value, { title: title.trim() });
+      meta.value = await documentApi.update(docId, { title: title.trim() });
       titleDraft.value = title.trim();
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '重命名失败';
@@ -289,24 +166,10 @@
     if (!meta.value || !window.confirm(`确定删除文档「${meta.value.title}」吗？将进入回收站。`))
       return;
     try {
-      await documentApi.remove(docId.value);
+      await documentApi.remove(docId);
       await navigateTo(`/spaces/${meta.value.space_id}`);
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '删除失败';
-    }
-  }
-
-  async function loadVersions(page = versionPage.value) {
-    try {
-      const result = await documentApi.versions(docId.value, page, versionPageSize);
-      versions.value = result.items;
-      versionTotal.value = result.total;
-      versionPage.value = Math.min(
-        Math.max(page, 1),
-        Math.max(1, Math.ceil(result.total / versionPageSize))
-      );
-    } catch {
-      // 版本列表刷新失败不阻塞正文保存。
     }
   }
 
@@ -317,7 +180,7 @@
 
   async function viewVersion(version: VersionMeta) {
     try {
-      preview.value = await documentApi.version(docId.value, version.version);
+      preview.value = await documentApi.version(docId, version.version);
       diffText.value = '';
     } catch (cause) {
       error.value = cause instanceof ApiError ? cause.message : '读取版本失败';
@@ -330,7 +193,7 @@
       return;
     }
     try {
-      const result = await documentApi.diff(docId.value, version.version, version.version - 1);
+      const result = await documentApi.diff(docId, version.version, version.version - 1);
       preview.value = null;
       diffText.value = result.diff;
     } catch (cause) {
@@ -339,32 +202,17 @@
   }
 
   async function rollback(version: VersionMeta) {
+    if (!contentLoaded.value || saving.value) return;
     if (
       !window.confirm(
         `回滚到 ${new Date(version.saved_at).toLocaleString()} 的历史内容？当前内容会保存为一个新版本。`
       )
     )
       return;
-    try {
-      const result = await documentApi.rollback(docId.value, version.version);
-      content.value = result.content;
-      savedContent.value = result.content;
-      revision.value = result.revision;
-      dirty.value = false;
+    const ok = await rollbackVersion(version.version);
+    if (ok) {
       preview.value = null;
       diffText.value = '';
-      status.value = '已回滚';
-      await loadVersions();
-    } catch (cause) {
-      error.value = cause instanceof ApiError ? cause.message : '回滚失败';
-    }
-  }
-
-  async function loadComments() {
-    try {
-      comments.value = await commentApi.list(docId.value);
-    } catch {
-      // 评论加载失败不影响正文。
     }
   }
 
@@ -372,7 +220,7 @@
     commentError.value = '';
     if (!commentBody.value.trim()) return;
     try {
-      await commentApi.create(docId.value, commentBody.value.trim());
+      await commentApi.create(docId, commentBody.value.trim());
       commentBody.value = '';
       await loadComments();
     } catch (cause) {
@@ -410,12 +258,8 @@
     }
   }
 
-  watch(docId, () => {
-    void load();
-  });
-
-  onMounted(async () => {
-    await load();
+  onMounted(() => {
+    void openDocument();
     autosaveTimer = setInterval(() => void saveNow(false), 5000);
   });
 
@@ -425,7 +269,7 @@
 </script>
 
 <template>
-  <section class="doc-page" @contextmenu.prevent="openDocumentMenu">
+  <section class="doc-page" @contextmenu.prevent="contentLoaded && openDocumentMenu($event)">
     <header class="doc-head">
       <input
         v-model="titleDraft"
@@ -436,7 +280,9 @@
         @blur="renameDocument"
       />
       <div class="head-actions">
-        <span class="save-status">{{ status || (dirty ? '有未保存修改' : '已保存') }}</span>
+        <span v-if="contentLoaded" class="save-status">{{
+          status || (dirty ? '有未保存修改' : '已保存')
+        }}</span>
         <button
           type="button"
           class="btn btn-secondary btn-sm"
@@ -445,30 +291,36 @@
         >
           {{ shareBusy ? '生成中…' : '分享' }}
         </button>
-        <label class="btn btn-secondary btn-sm upload" :class="{ disabled: uploading }">
+        <label
+          class="btn btn-secondary btn-sm upload"
+          :class="{ disabled: !contentLoaded || uploading }"
+        >
           {{ uploading ? '上传中…' : '上传图片' }}
           <input
             type="file"
             accept="image/*"
             hidden
-            :disabled="uploading"
+            :disabled="!contentLoaded || uploading"
             @change="uploadMedia($event, 'doc-image')"
           />
         </label>
-        <label class="btn btn-secondary btn-sm upload" :class="{ disabled: uploading }">
+        <label
+          class="btn btn-secondary btn-sm upload"
+          :class="{ disabled: !contentLoaded || uploading }"
+        >
           上传附件
           <input
             type="file"
             accept=".pdf,.zip,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
             hidden
-            :disabled="uploading"
+            :disabled="!contentLoaded || uploading"
             @change="uploadMedia($event, 'doc-file')"
           />
         </label>
         <button
           type="button"
           class="btn btn-primary btn-sm"
-          :disabled="saving"
+          :disabled="!contentLoaded || saving"
           @click="saveNow(true)"
         >
           {{ saving ? '保存中…' : '保存版本' }}
@@ -483,25 +335,26 @@
     <p v-if="shareUrl" class="share-line">
       只读分享链接：<a :href="shareUrl" target="_blank" rel="noreferrer">{{ shareUrl }}</a>
     </p>
-    <div v-if="draftAvailable" class="draft-banner">
+    <div v-if="contentLoaded && draftAvailable" class="draft-banner">
       <span>检测到本地未保存草稿（可能是上次网络中断留下的）。</span>
       <div>
         <button type="button" @click="restoreDraft">恢复草稿</button>
         <button type="button" class="text-button" @click="clearDraft">丢弃</button>
       </div>
     </div>
-    <div v-if="conflict" class="conflict">
+    <div v-if="conflict !== null" class="conflict">
       <span>检测到版本冲突，服务端最新版本为 v{{ conflict }}。</span>
-      <button type="button" @click="reload">重新加载</button>
+      <button type="button" :disabled="saving" @click="reload">重新加载</button>
     </div>
 
     <div class="doc-layout">
       <main class="editor-panel">
         <div v-if="loading" class="loading">加载中…</div>
+        <button v-else-if="!contentLoaded" type="button" @click="openDocument()">重新加载</button>
         <ClientOnly v-else>
           <MarkdownEditor
             :key="docId"
-            v-model="content"
+            :model-value="content"
             :doc-id="docId"
             :user-name="auth.user?.name || '匿名成员'"
             @change="onChange"
@@ -509,7 +362,7 @@
         </ClientOnly>
       </main>
 
-      <aside class="side">
+      <aside v-if="contentLoaded" class="side">
         <details class="panel version-panel">
           <summary>
             <span>版本历史</span>
@@ -693,6 +546,7 @@
     background: #fff1ec;
     color: #b43c1f;
   }
+  .draft-banner,
   .conflict {
     display: flex;
     flex-wrap: wrap;
@@ -702,6 +556,29 @@
     padding: 0.8rem 1rem;
     margin-bottom: 1rem;
     border-radius: 0.8rem;
+  }
+  .draft-banner {
+    border: 1px solid #dfe4ec;
+    background: #eef1f5;
+    color: #272d39;
+  }
+  .draft-banner > div {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .draft-banner button:not(.text-button) {
+    padding: 0.3rem 0.65rem;
+    border: 1px solid #d8dee7;
+    border-radius: 0.5rem;
+    background: #fff;
+    color: #171b25;
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .conflict {
     background: #fffbeb;
     color: #92400e;
   }
