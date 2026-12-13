@@ -1465,6 +1465,187 @@ async fn totp_accepts_pasted_secret_and_admin_can_disable() {
 }
 
 #[tokio::test]
+async fn global_search_highlights_unicode_and_respects_read_grants() {
+    let app = build_router(test_state().await);
+    let (owner, _) = register(&app, "search-owner@example.com").await;
+    let (viewer, viewer_id) = register(&app, "search-viewer@example.com").await;
+    let mut spaces = Vec::new();
+    for name in ["共享空间", "私有空间"] {
+        let (status, space) = send(
+            &app,
+            Method::POST,
+            "/api/v1/spaces",
+            Some(&owner),
+            Some(json!({ "name": name })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{space}");
+        let id = space["id"].as_str().unwrap();
+        let (status, doc) = send(
+            &app,
+            Method::POST,
+            &format!("/api/v1/spaces/{id}/documents"),
+            Some(&owner),
+            Some(json!({ "title": name })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{doc}");
+        let doc_id = doc["id"].as_str().unwrap();
+        let (status, body) = send(
+            &app,
+            Method::PUT,
+            &format!("/api/v1/documents/{doc_id}/content"),
+            Some(&owner),
+            Some(json!({ "content": "前İ中文后" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        spaces.push(id.to_owned());
+    }
+    let uri = format!("/api/v1/search?q={}", urlencoding::encode("中文"));
+    let (status, results) = send(&app, Method::GET, &uri, Some(&owner), None).await;
+    assert_eq!(status, StatusCode::OK, "{results}");
+    assert_eq!(results["total"], 2);
+    assert_eq!(results["items"][0]["snippet"], "前İ<mark>中文</mark>后");
+
+    let (status, group) = send(
+        &app,
+        Method::POST,
+        "/api/v1/admin/groups",
+        Some(&owner),
+        Some(json!({ "name": "搜索读者" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{group}");
+    let group_id = group["id"].as_str().unwrap();
+    let (status, body) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/admin/groups/{group_id}/members"),
+        Some(&owner),
+        Some(json!({ "user_id": viewer_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, grant) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/spaces/{}/group-grants", spaces[0]),
+        Some(&owner),
+        Some(json!({ "group_id": group_id, "permission": "READ" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{grant}");
+
+    let (status, results) = send(&app, Method::GET, &uri, Some(&viewer), None).await;
+    assert_eq!(status, StatusCode::OK, "{results}");
+    assert_eq!(results["total"], 1, "{results}");
+    assert_eq!(results["items"].as_array().unwrap().len(), 1);
+    assert_eq!(results["items"][0]["space_id"], spaces[0]);
+    assert_eq!(results["items"][0]["snippet"], "前İ<mark>中文</mark>后");
+
+    let (status, scoped) = send(
+        &app,
+        Method::GET,
+        &format!("{uri}&space_id={}", spaces[0]),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{scoped}");
+    assert_eq!(scoped["total"], 1, "{scoped}");
+    assert_eq!(scoped["items"][0]["space_id"], spaces[0]);
+
+    let (status, unauthorized_space) = send(
+        &app,
+        Method::GET,
+        &format!("{uri}&space_id={}", spaces[1]),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{unauthorized_space}");
+
+    let (status, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/spaces/{}/group-grants/{group_id}", spaces[0]),
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, after_revoke) = send(&app, Method::GET, &uri, Some(&viewer), None).await;
+    assert_eq!(status, StatusCode::OK, "{after_revoke}");
+    assert_eq!(after_revoke["total"], 0, "{after_revoke}");
+    assert!(after_revoke["items"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn search_escapes_like_wildcards() {
+    let app = build_router(test_state().await);
+    let (owner, _) = register(&app, "search-like@example.com").await;
+    let (status, space) = send(
+        &app,
+        Method::POST,
+        "/api/v1/spaces",
+        Some(&owner),
+        Some(json!({ "name": "通配符空间" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{space}");
+    let space_id = space["id"].as_str().unwrap();
+
+    for (title, content) in [
+        ("普通文档", "包含 spaceXid 和 pathXname"),
+        ("字面量文档", "包含 space_id、100% 与 path\\name"),
+    ] {
+        let (status, doc) = send(
+            &app,
+            Method::POST,
+            &format!("/api/v1/spaces/{space_id}/documents"),
+            Some(&owner),
+            Some(json!({ "title": title })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{doc}");
+        let doc_id = doc["id"].as_str().unwrap();
+        let (status, body) = send(
+            &app,
+            Method::PUT,
+            &format!("/api/v1/documents/{doc_id}/content"),
+            Some(&owner),
+            Some(json!({ "content": content })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    for (keyword, expected_mark) in [
+        ("%", "<mark>%</mark>"),
+        ("space_id", "<mark>space_id</mark>"),
+        ("path\\name", "<mark>path\\name</mark>"),
+    ] {
+        let uri = format!(
+            "/api/v1/search?q={}&space_id={space_id}",
+            urlencoding::encode(keyword)
+        );
+        let (status, results) = send(&app, Method::GET, &uri, Some(&owner), None).await;
+        assert_eq!(status, StatusCode::OK, "{results}");
+        assert_eq!(results["total"], 1, "keyword={keyword}, results={results}");
+        assert_eq!(results["items"][0]["doc_title"], "字面量文档");
+        assert!(
+            results["items"][0]["snippet"]
+                .as_str()
+                .unwrap()
+                .contains(expected_mark),
+            "{results}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn global_group_grants_posix_permissions_on_space() {
     let app = build_router(test_state().await);
     let (owner_token, _) = register(&app, "group-owner@example.com").await;
