@@ -48,7 +48,7 @@ pub async fn register(
     }
 
     let now = Utc::now().fixed_offset();
-    let password_hash = crypto::hash_password(&input.password)?;
+    let password_hash = crypto::hash_password_async(input.password).await?;
     let user_id = ids::next_id();
     let is_site_admin = user::Entity::find()
         .filter(user::Column::IsSiteAdmin.eq(true))
@@ -98,7 +98,7 @@ pub async fn login(
         return Err(AppError::Unauthorized("邮箱或密码不正确".to_owned()));
     };
 
-    if !crypto::verify_password(&input.password, &model.password_hash)? {
+    if !crypto::verify_password_async(input.password, model.password_hash.clone()).await? {
         return Err(AppError::Unauthorized("邮箱或密码不正确".to_owned()));
     }
     if model.is_disabled {
@@ -259,7 +259,9 @@ pub async fn change_password(
         .await?
         .ok_or_else(|| AppError::NotFound("用户不存在".to_owned()))?;
 
-    if !crypto::verify_password(&input.old_password, &model.password_hash)? {
+    if !crypto::verify_password_async(input.old_password.clone(), model.password_hash.clone())
+        .await?
+    {
         return Err(AppError::Validation(vec![crate::error::FieldError::new(
             "old_password",
             "旧密码不正确",
@@ -272,7 +274,7 @@ pub async fn change_password(
         )]));
     }
 
-    let password_hash = crypto::hash_password(&input.new_password)?;
+    let password_hash = crypto::hash_password_async(input.new_password).await?;
     let now = Utc::now().fixed_offset();
     let new_token_version = model.token_version + 1;
     let txn = state.db().begin().await?;

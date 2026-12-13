@@ -1065,6 +1065,298 @@ async fn site_identity_is_customizable_by_site_admin() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
+fn users_xlsx(rows: &[(&str, &str)]) -> Vec<u8> {
+    let rows: Vec<[&str; 2]> = rows.iter().map(|&(email, name)| [email, name]).collect();
+    let slices: Vec<&[&str]> = rows.iter().map(|row| row.as_slice()).collect();
+    users_xlsx_at(1, &slices)
+}
+
+fn users_xlsx_at(start_row: usize, rows: &[&[&str]]) -> Vec<u8> {
+    use std::fmt::Write;
+
+    let mut sheet = String::from("<worksheet><sheetData>");
+    for (i, cols) in rows.iter().enumerate() {
+        let r = start_row + i;
+        write!(sheet, r#"<row r="{r}">"#).unwrap();
+        for (c, value) in cols.iter().enumerate() {
+            let col = char::from(b'A' + c as u8);
+            write!(
+                sheet,
+                r#"<c r="{col}{r}" t="inlineStr"><is><t>{value}</t></is></c>"#
+            )
+            .unwrap();
+        }
+        sheet.push_str("</row>");
+    }
+    sheet.push_str("</sheetData></worksheet>");
+    let files = [
+        (
+            "_rels/.rels",
+            r#"<Relationships><Relationship Id="rId1" Target="xl/workbook.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"/></Relationships>"#,
+        ),
+        (
+            "xl/workbook.xml",
+            r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Users" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"/></Relationships>"#,
+        ),
+        ("xl/worksheets/sheet1.xml", sheet.as_str()),
+    ];
+
+    // 仅为测试构造无压缩 ZIP，避免引入 Excel 写入依赖。
+    let mut zip = Vec::new();
+    let mut directory = Vec::new();
+    for (path, xml) in files {
+        let mut crc = !0u32;
+        for byte in xml.bytes() {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb88320 & (crc & 1).wrapping_neg());
+            }
+        }
+        let offset = zip.len() as u32;
+        let size = xml.len() as u32;
+        zip.extend(b"PK\x03\x04");
+        directory.extend(b"PK\x01\x02\x14\0");
+        for header in [&mut zip, &mut directory] {
+            header.extend(20u16.to_le_bytes());
+            header.extend([0; 8]);
+            header.extend((!crc).to_le_bytes());
+            header.extend(size.to_le_bytes());
+            header.extend(size.to_le_bytes());
+            header.extend((path.len() as u16).to_le_bytes());
+            header.extend([0; 2]);
+        }
+        zip.extend(path.bytes());
+        zip.extend(xml.bytes());
+        directory.extend([0; 10]);
+        directory.extend(offset.to_le_bytes());
+        directory.extend(path.bytes());
+    }
+    let offset = zip.len() as u32;
+    zip.extend(&directory);
+    zip.extend(b"PK\x05\x06\0\0\0\0");
+    zip.extend((files.len() as u16).to_le_bytes().repeat(2));
+    zip.extend((directory.len() as u32).to_le_bytes());
+    zip.extend(offset.to_le_bytes());
+    zip.extend([0; 2]);
+    zip
+}
+
+async fn import_users_xlsx(app: &Router, token: &str, xlsx: Vec<u8>) -> (StatusCode, Value) {
+    let mut body =
+        b"--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"users.xlsx\"\r\n\r\n"
+            .to_vec();
+    body.extend(xlsx);
+    body.extend(b"\r\n--test--\r\n");
+    let request = Request::post("/api/v1/admin/users/import")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=test")
+        .body(Body::from(body))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap()
+        },
+    )
+}
+
+async fn import_users(state: AppState, rows: &[(&str, &str)]) -> (StatusCode, Value) {
+    let app = build_router(state);
+    let (token, _) = register(&app, "admin@example.com").await;
+    import_users_xlsx(&app, &token, users_xlsx(rows)).await
+}
+
+#[tokio::test]
+async fn excel_import_without_header_keeps_first_user() {
+    use knowledgebase_server::{crypto, entities::user};
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    let state = test_state().await;
+    let email = "first@example.com";
+    let (status, result) = import_users(state.clone(), &[(email, "First")]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["created"], 1);
+    let temp = &result["temporary_passwords"][0];
+    assert_eq!(temp["email"], email);
+    let account = user::Entity::find()
+        .filter(user::Column::Email.eq(email))
+        .one(state.db())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        crypto::verify_password(temp["password"].as_str().unwrap(), &account.password_hash)
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn excel_import_skips_header_and_reports_sheet_row() {
+    let rows = [
+        ("E-mail", "Name"),
+        ("second@example.com", "Second"),
+        ("invalid", "Third"),
+    ];
+    let (status, result) = import_users(test_state().await, &rows).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["created"], 1);
+    assert_eq!(result["skipped"], 1);
+    assert_eq!(result["temporary_passwords"][0]["email"], rows[1].0);
+    assert_eq!(result["errors"][0]["row"], 3);
+}
+
+#[tokio::test]
+async fn excel_import_rejects_101_users_before_writing() {
+    use knowledgebase_server::entities::user;
+    use sea_orm::{EntityTrait, PaginatorTrait};
+
+    let state = test_state().await;
+    let emails: Vec<_> = (0..101).map(|i| format!("user{i}@example.com")).collect();
+    let rows: Vec<_> = emails
+        .iter()
+        .map(|email| (email.as_str(), "User"))
+        .collect();
+    let (status, result) = import_users(state.clone(), &rows).await;
+    let accounts = user::Entity::find().count(state.db()).await.unwrap();
+    // 注册导入管理员后，库里应当仍然只有该管理员。
+    assert_eq!(accounts, 1, "HTTP {status}");
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(result["error"]["code"], "VALIDATION_FAILED");
+    let field = &result["error"]["details"]["fields"][0];
+    assert_eq!(field["field"], "file");
+    assert_eq!(
+        field["message"],
+        "单次最多导入 100 个账号，请拆分 Excel 分批导入"
+    );
+}
+
+#[tokio::test]
+async fn excel_import_offset_blank_remark_header_dedup_and_field_errors() {
+    let app = build_router(test_state().await);
+    let (token, _) = register(&app, "admin@example.com").await;
+    let xlsx = users_xlsx_at(
+        3,
+        &[
+            &[" ", "", "备注：仅 C 列有内容"],
+            &["E-mail", "Name"],
+            &["valid@example.com", "Valid"],
+            &["VALID@example.com", "Duplicate"],
+            &["invalid", "Third"],
+            &["short@example.com", "A"],
+            &["admin@example.com", "Existing"],
+        ],
+    );
+
+    let (status, result) = import_users_xlsx(&app, &token, xlsx).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["created"], 1);
+    assert_eq!(result["skipped"], 4);
+    assert_eq!(result["temporary_passwords"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        result["temporary_passwords"][0]["email"],
+        "valid@example.com"
+    );
+
+    let errors = result["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 4);
+    assert_eq!(errors[0]["row"], 6);
+    assert_eq!(errors[0]["message"], "Excel 中存在重复邮箱");
+    assert_eq!(errors[1]["row"], 7);
+    assert_eq!(errors[1]["message"], "邮箱格式不正确");
+    assert_eq!(errors[2]["row"], 8);
+    assert_eq!(errors[2]["message"], "昵称长度需为 2～32 个字符");
+    assert_eq!(errors[3]["row"], 9);
+    assert_eq!(errors[3]["message"], "该邮箱已存在");
+    for entry in errors {
+        assert_ne!(entry["message"], "请求参数校验失败");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn excel_import_http_does_not_block_concurrent_healthz() {
+    let app = build_router(test_state().await);
+    let (token, _) = register(&app, "admin@example.com").await;
+    let emails: Vec<_> = (0..8)
+        .map(|i| format!("concurrent{i}@example.com"))
+        .collect();
+    let rows: Vec<_> = emails
+        .iter()
+        .map(|email| (email.as_str(), "User"))
+        .collect();
+    let xlsx = users_xlsx(&rows);
+
+    let import_done = std::cell::Cell::new(false);
+    let mut health_checks_in_flight = 0_u32;
+
+    let ((import_status, import_body), ()) = tokio::join!(
+        biased;
+        async {
+            let result = import_users_xlsx(&app, &token, xlsx).await;
+            import_done.set(true);
+            result
+        },
+        async {
+            while !import_done.get() {
+                let (status, _) = send(&app, Method::GET, "/healthz", None, None).await;
+                assert_eq!(status, StatusCode::OK);
+                health_checks_in_flight += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        }
+    );
+
+    assert!(
+        health_checks_in_flight >= 2,
+        "导入 HTTP 请求期间并发 /healthz 应能持续响应，实际响应次数: {health_checks_in_flight}"
+    );
+    assert_eq!(import_status, StatusCode::OK, "{import_body}");
+    assert_eq!(import_body["created"], 8);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn async_hash_yields_to_other_tasks() {
+    use knowledgebase_server::crypto;
+
+    let password = crypto::random_password();
+    let completed = std::cell::Cell::new(false);
+    let (hash, ()) = tokio::join!(
+        biased;
+        async {
+            let hash = crypto::hash_password_async(password.clone()).await.unwrap();
+            completed.set(true);
+            hash
+        },
+        async { assert!(!completed.get(), "散列期间没有让出运行线程") }
+    );
+    assert!(crypto::verify_password(&password, &hash).unwrap());
+}
+
+#[tokio::test]
+async fn excel_import_at_limit() {
+    let emails: Vec<_> = (0..100).map(|i| format!("user{i}@example.com")).collect();
+    let mut rows = vec![("email", "name"), (" ", "")];
+    rows.extend(emails.iter().map(|email| (email.as_str(), "User")));
+    let (status, result) = import_users(test_state().await, &rows).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["created"], 100);
+    assert_eq!(result["skipped"], 0);
+    let passwords = result["temporary_passwords"].as_array().unwrap();
+    assert_eq!(passwords.len(), 100);
+    for (entry, email) in passwords.iter().zip(emails) {
+        assert_eq!(entry["email"], email);
+        assert!(!entry["password"].as_str().unwrap().is_empty());
+    }
+}
+
 #[tokio::test]
 async fn site_admin_can_manage_accounts_and_close_registration() {
     let app = build_router(test_state().await);

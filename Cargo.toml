@@ -25,3 +25,6 @@ sea-orm-migration = { version = "2.0.4", features = [
     "with-chrono",
 ] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[profile.dev.package.argon2]
+opt-level = 3
